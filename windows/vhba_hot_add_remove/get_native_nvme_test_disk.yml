@@ -12,7 +12,7 @@
       }
       $volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='{{ drive_letter_new }}:'"
       if (-not $volume.VolumeSerialNumber) {
-          throw 'Could not identify the NVMe test volume by its serial number.'
+          throw 'Could not read the volume serial number for drive {{ drive_letter_new }}:'
       }
       @{ number = $disk.Number; volume_serial = $volume.VolumeSerialNumber } | ConvertTo-Json -Compress
 
@@ -22,6 +22,9 @@
   ansible.builtin.set_fact:
     native_nvme_test_disk: "{{ resolved_nvme_test_disk }}"
     native_nvme_test_disk_number: "{{ resolved_nvme_test_disk.number }}"
+
+- name: "Display the Native NVMe test disk info"
+  ansible.builtin.debug: var=native_nvme_test_disk
 
 - name: "Verify the drive letter still identifies the original test volume"
   ansible.builtin.assert:

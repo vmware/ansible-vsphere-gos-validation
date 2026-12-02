@@ -1,0 +1,45 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+# Run nvmeutil.exe with specified arguments in Windows guest OS.
+# After a successful Native NVMe enable or disable, wait 10 seconds and restart the guest.
+# Parameters:
+#   nvmeutil_path: Full path to nvmeutil.exe in the guest OS.
+#   nvmeutil_args: Optional argument list. Omit it to list NVMe disks.
+# Return:
+#   nvmeutil_result: The command result, including stdout and stdout_lines.
+#
+- name: "Initialize the nvmeutil.exe command result"
+  ansible.builtin.set_fact:
+    nvmeutil_result: {}
+
+- name: "Run nvmeutil.exe in Windows guest OS"
+  ansible.windows.win_command:
+    argv: "{{ [nvmeutil_path] + (nvmeutil_args | default([])) }}"
+  delegate_to: "{{ vm_guest_ip }}"
+  ignore_errors: true
+  ignore_unreachable: true
+  changed_when: nvmeutil_args | default([]) | length > 0
+  register: nvmeutil_result
+
+- name: "Verify nvmeutil.exe ran successfully"
+  ansible.builtin.assert:
+    that:
+      - not (nvmeutil_result.unreachable | default(false) | bool)
+      - not (nvmeutil_result.failed | default(false) | bool)
+      - nvmeutil_result.rc | default(-1) == 0
+    fail_msg: "Failed to run nvmeutil.exe in guest OS {{ vm_guest_ip }}: {{ nvmeutil_result }}"
+
+- name: "Apply the Native NVMe stack change"
+  when:
+    - nvmeutil_args | default([]) | first | default('') == '-native'
+    - nvmeutil_args | default([]) | last | default('') in ['enable', 'disable']
+  block:
+    - name: "Wait 10 seconds after changing the Native NVMe stack"
+      ansible.builtin.pause:
+        seconds: 10
+
+    - name: "Restart the guest after changing the Native NVMe stack"
+      include_tasks: win_shutdown_restart.yml
+      vars:
+        set_win_power_state: "restart"
