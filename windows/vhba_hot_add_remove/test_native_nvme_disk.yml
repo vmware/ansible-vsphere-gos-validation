@@ -1,7 +1,6 @@
 # Copyright 2026 VMware, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 ---
-# Download nvmeutil.exe to guest OS
 - name: "Set fact of nvmeutil.exe path in guest OS"
   ansible.builtin.set_fact:
     nvmeutil_path: 'C:\nvmeutil.exe'
@@ -46,15 +45,14 @@
   ansible.builtin.set_fact:
     native_nvme_device_guids: "{{ nvmeutil_result.stdout | regex_findall(native_nvme_device_guid_pattern) }}"
 
+- name: "Display the device GUID for the hot-added NVMe disk"
+  ansible.builtin.debug: var=native_nvme_device_guids
+
 - name: "Verify nvmeutil reported one device GUID for the test disk"
   ansible.builtin.assert:
     that:
       - native_nvme_device_guids | length == 1
     fail_msg: "Expected one device GUID from nvmeutil for disk {{ native_nvme_test_disk_number }} ({{ drive_letter_new }}:)."
-
-- name: "Save the device GUID of the hot-added disk"
-  ansible.builtin.set_fact:
-    native_nvme_device_guid: "{{ native_nvme_device_guids[0] }}"
 
 - name: "Verify the initial Native NVMe stack"
   ansible.builtin.assert:
