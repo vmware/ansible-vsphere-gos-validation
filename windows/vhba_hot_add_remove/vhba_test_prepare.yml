@@ -22,3 +22,18 @@
     - test_disk_ctrl_type == 'nvme'
     - test_purpose == "hot-add-spec13" or (test_purpose == "hot-extend" and 
       (vm_nvme_spec13_enabled is undefined or not vm_nvme_spec13_enabled))
+
+- name: "Verify Native NVMe in Windows guest OS"
+  when:
+    - win_boot_disk_ctrl_type == 'nvme'
+    - guest_os_product_type == 'client'
+    - guest_os_build_num | int >= 29704
+  block:
+    - name: "Check Native NVMe in Windows guest OS"
+      include_tasks: check_native_nvme.yml
+
+    - name: "Verify PnPUtil detected a Native NVMe disk"
+      ansible.builtin.assert:
+        that:
+          - win_native_nvme_disk | bool
+        fail_msg: "Expected at least one Native NVMe disk, but PnPUtil listed no NVMeDisk devices."
