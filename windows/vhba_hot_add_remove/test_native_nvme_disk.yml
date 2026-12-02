@@ -13,26 +13,34 @@
   register: nvmeutil_file
   delegate_to: "{{ vm_guest_ip }}"
 
-- name: "Download nvmeutil.exe if missing in guest OS"
-  ansible.windows.win_get_url:
-    url: "https://gosv-images.lvn.broadcom.net/OS/Other/Windows/SDK/nvmeutil.exe"
-    dest: "{{ nvmeutil_path }}"
-  delegate_to: "{{ vm_guest_ip }}"
+- name: "Download and verify nvmeutil.exe if missing in guest OS"
   when: not (nvmeutil_file.stat.exists | default(false) | bool)
+  block:
+    - name: "Verify the nvmeutil.exe download URL is configured"
+      ansible.builtin.assert:
+        that:
+          - win_nvmeutil_download_url | default('') | trim | length > 0
+        fail_msg: "Set win_nvmeutil_download_url in your testing variables file to download nvmeutil.exe."
 
-- name: "Check nvmeutil.exe exists in guest OS"
-  ansible.windows.win_stat:
-    path: "{{ nvmeutil_path }}"
-    get_checksum: false
-  register: check_nvmeutil_file
-  delegate_to: "{{ vm_guest_ip }}"
+    - name: "Download nvmeutil.exe in guest OS"
+      ansible.windows.win_get_url:
+        url: "{{ win_nvmeutil_download_url }}"
+        dest: "{{ nvmeutil_path }}"
+      delegate_to: "{{ vm_guest_ip }}"
 
-- name: "Make sure nvmeutil.exe exists in guest OS"
-  ansible.builtin.assert:
-    that:
-      - check_nvmeutil_file.stat.exists is defined
-      - check_nvmeutil_file.stat.exists | bool
-    fail_msg: "Not found nvmeutil.exe in '{{ nvmeutil_path }}' after downloading."
+    - name: "Check the downloaded nvmeutil.exe in guest OS"
+      ansible.windows.win_stat:
+        path: "{{ nvmeutil_path }}"
+        get_checksum: false
+      register: check_nvmeutil_file
+      delegate_to: "{{ vm_guest_ip }}"
+
+    - name: "Make sure the downloaded nvmeutil.exe exists in guest OS"
+      ansible.builtin.assert:
+        that:
+          - check_nvmeutil_file.stat.exists is defined
+          - check_nvmeutil_file.stat.exists | bool
+        fail_msg: "Not found nvmeutil.exe in '{{ nvmeutil_path }}' after downloading."
 
 # Run after the new disk has been formatted and assigned drive_letter_new.
 - name: "Initialize the Native NVMe disk test"
