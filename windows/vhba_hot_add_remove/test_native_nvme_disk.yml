@@ -1,0 +1,192 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+# Download nvmeutil.exe to guest OS
+- name: "Set fact of nvmeutil.exe path in guest OS"
+  ansible.builtin.set_fact:
+    nvmeutil_path: 'C:\nvmeutil.exe'
+
+- name: "Check whether nvmeutil.exe exists in guest OS"
+  ansible.windows.win_stat:
+    path: "{{ nvmeutil_path }}"
+    get_checksum: false
+  register: nvmeutil_file
+  delegate_to: "{{ vm_guest_ip }}"
+
+- name: "Download nvmeutil.exe if missing in guest OS"
+  ansible.windows.win_get_url:
+    url: "https://gosv-images.lvn.broadcom.net/OS/Other/Windows/SDK/nvmeutil.exe"
+    dest: "{{ nvmeutil_path }}"
+  delegate_to: "{{ vm_guest_ip }}"
+  when: not (nvmeutil_file.stat.exists | default(false) | bool)
+
+- name: "Check nvmeutil.exe exists in guest OS"
+  ansible.windows.win_stat:
+    path: "{{ nvmeutil_path }}"
+    get_checksum: false
+  register: check_nvmeutil_file
+  delegate_to: "{{ vm_guest_ip }}"
+
+- name: "Make sure nvmeutil.exe exists in guest OS"
+  ansible.builtin.assert:
+    that:
+      - check_nvmeutil_file.stat.exists is defined
+      - check_nvmeutil_file.stat.exists | bool
+    fail_msg: "Not found nvmeutil.exe in '{{ nvmeutil_path }}' after downloading."
+
+# Run after the new disk has been formatted and assigned drive_letter_new.
+- name: "Initialize the Native NVMe disk test"
+  ansible.builtin.set_fact:
+    native_nvme_original_volume_serial: ''
+
+- name: "Identify the original NVMe test volume"
+  include_tasks: get_native_nvme_test_disk.yml
+
+- name: "Remember the original NVMe test volume"
+  ansible.builtin.set_fact:
+    native_nvme_original_volume_serial: "{{ native_nvme_test_disk.volume_serial }}"
+
+# Initial default native nvme disk test
+- name: "List NVMe disks using nvmeutil.exe"
+  ansible.windows.win_command:
+    argv: "{{ [nvmeutil_path] }}"
+  delegate_to: "{{ vm_guest_ip }}"
+  changed_when: false
+  register: nvmeutil_result
+
+- name: "Extract the device GUID for the current disk number"
+  vars:
+    native_nvme_device_guid_pattern: >-
+      (?imx) ^[ \t]* \\\\ \. \\ PhysicalDrive{{ native_nvme_test_disk_number }} [ \t]* \r?\n
+      [ \t]* (?:New[ ]stack|Default[ ]stack) [ \t]* \r?\n
+      [ \t]* Device[ ]GUID: [ \t]*
+      (\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}) [ \t]* \r?$
+  ansible.builtin.set_fact:
+    native_nvme_device_guids: "{{ nvmeutil_result.stdout | regex_findall(native_nvme_device_guid_pattern) }}"
+
+- name: "Verify nvmeutil reported one device GUID for the test disk"
+  ansible.builtin.assert:
+    that:
+      - native_nvme_device_guids | length == 1
+    fail_msg: "Expected one device GUID from nvmeutil for disk {{ native_nvme_test_disk_number }} ({{ drive_letter_new }}:)."
+
+- name: "Save the device GUID of the hot-added disk"
+  ansible.builtin.set_fact:
+    native_nvme_device_guid: "{{ native_nvme_device_guids[0] }}"
+
+- name: "Verify the initial Native NVMe stack"
+  ansible.builtin.assert:
+    that:
+      - nvmeutil_result.stdout is search(native_nvme_initial_stack_pattern)
+    fail_msg: >-
+      Expected New stack directly below \\.\PhysicalDrive{{ native_nvme_test_disk_number }}
+      in the nvmeutil.exe output.
+  vars:
+    native_nvme_initial_stack_pattern: >-
+      (?mx) ^[ \t]* \\\\ \. \\ PhysicalDrive{{ native_nvme_test_disk_number }} [ \t]* \r?\n
+      [ \t]* New[ ]stack [ \t]* \r?$
+
+- name: "Test file read and write on default native nvme disk"
+  include_tasks: create_new_file_read_write.yml
+  vars:
+    disk_write_test_file_name: "test_disk_write_default_native.txt"
+
+# Disable native nvme for disk
+- name: "Resolve the current disk number after the file I/O test"
+  include_tasks: get_native_nvme_test_disk.yml
+
+- name: "Test the default NVMe stack and restore Native NVMe"
+  block:
+    - name: "Disable Native NVMe on the hot-added disk"
+      ansible.windows.win_command:
+        argv:
+          - "{{ nvmeutil_path }}"
+          - "-native"
+          - "{{ native_nvme_test_disk_number | string }}"
+          - "disable"
+      delegate_to: "{{ vm_guest_ip }}"
+
+    - name: "Wait 10 seconds after disabling Native NVMe"
+      ansible.builtin.pause:
+        seconds: 10
+
+    - name: "Restart the guest after disabling Native NVMe"
+      include_tasks: ../utils/win_shutdown_restart.yml
+      vars:
+        set_win_power_state: "restart"
+
+    - name: "Resolve the test disk number after switching to the default stack"
+      include_tasks: get_native_nvme_test_disk.yml
+
+    - name: "List NVMe disks after disabling Native NVMe"
+      ansible.windows.win_command:
+        argv: "{{ [nvmeutil_path] }}"
+      delegate_to: "{{ vm_guest_ip }}"
+      changed_when: false
+      register: nvmeutil_result
+
+    - name: "Verify the hot-added disk uses the default NVMe stack"
+      ansible.builtin.assert:
+        that:
+          - nvmeutil_result.stdout is search(nvme_default_stack_pattern)
+        fail_msg: >-
+          Expected Default stack directly below \\.\PhysicalDrive{{ native_nvme_test_disk_number }}
+          in the nvmeutil.exe output.
+      vars:
+        nvme_default_stack_pattern: >-
+          (?mx) ^[ \t]* \\\\ \. \\ PhysicalDrive{{ native_nvme_test_disk_number }} [ \t]* \r?\n
+          [ \t]* Default[ ]stack [ \t]* \r?$
+
+    - name: "Test file read and write on the default NVMe stack"
+      include_tasks: create_new_file_read_write.yml
+      vars:
+        disk_write_test_file_name: "test_disk_write_legacy_nvme.txt"
+  
+  # Re-enable native nvme on the disk
+    - name: "Resolve the current disk number before restoring Native NVMe"
+      include_tasks: get_native_nvme_test_disk.yml
+
+    - name: "Re-enable Native NVMe on the hot-added disk"
+      ansible.windows.win_command:
+        argv:
+          - "{{ nvmeutil_path }}"
+          - "-native"
+          - "{{ native_nvme_test_disk_number | string }}"
+          - "enable"
+      delegate_to: "{{ vm_guest_ip }}"
+
+    - name: "Wait 10 seconds after re-enabling Native NVMe"
+      ansible.builtin.pause:
+        seconds: 10
+
+    - name: "Restart the guest after re-enabling Native NVMe"
+      include_tasks: ../utils/win_shutdown_restart.yml
+      vars:
+        set_win_power_state: "restart"
+
+    - name: "Resolve the test disk number after restoring Native NVMe"
+      include_tasks: get_native_nvme_test_disk.yml
+
+    - name: "List NVMe disks after re-enabling Native NVMe"
+      ansible.windows.win_command:
+        argv: "{{ [nvmeutil_path] }}"
+      delegate_to: "{{ vm_guest_ip }}"
+      changed_when: false
+      register: nvmeutil_result
+
+    - name: "Verify the hot-added disk uses the restored Native NVMe stack"
+      ansible.builtin.assert:
+        that:
+          - nvmeutil_result.stdout is search(native_nvme_restored_stack_pattern)
+        fail_msg: >-
+          Expected New stack directly below \\.\PhysicalDrive{{ native_nvme_test_disk_number }}
+          in the nvmeutil.exe output.
+      vars:
+        native_nvme_restored_stack_pattern: >-
+          (?mx) ^[ \t]* \\\\ \. \\ PhysicalDrive{{ native_nvme_test_disk_number }} [ \t]* \r?\n
+          [ \t]* New[ ]stack [ \t]* \r?$
+
+- name: "Test file read and write on the restored Native NVMe stack"
+  include_tasks: create_new_file_read_write.yml
+  vars:
+    disk_write_test_file_name: "test_disk_write_restored_native.txt"
