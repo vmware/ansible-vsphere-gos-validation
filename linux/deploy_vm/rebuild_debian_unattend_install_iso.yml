@@ -7,34 +7,52 @@
 #   src_iso_file_path: Local path to the source ISO image file
 #   src_iso_dir_path: Local path to the directory containing the source ISO image file.
 #
+- name: "Check whether to use Debian ARM64 installer layout"
+  ansible.builtin.set_fact:
+    debian_arm64_installer: >-
+      {{ (src_iso_file_path | basename) is search('-arm64-') and
+         ((debian_iso_version is version('12.15', '>=') and
+           debian_iso_version is version('13.0', '<')) or
+          debian_iso_version is version('13.8', '>=')) }}
+  vars:
+    debian_iso_version: "{{ src_iso_file_path | basename | regex_search('[0-9]+[.][0-9]+') }}"
+
+- name: "Set Debian boot configuration files"
+  ansible.builtin.set_fact:
+    debian_boot_config_files: >-
+      {{ [{'src_file': src_iso_dir_path ~ '/grub.cfg', 'dest_file': 'boot/grub/grub.cfg'}] +
+         ([] if debian_arm64_installer else [
+           {'src_file': src_iso_dir_path ~ '/isolinux.cfg', 'dest_file': 'isolinux/isolinux.cfg'},
+           {'src_file': src_iso_dir_path ~ '/gtk.cfg', 'dest_file': 'isolinux/gtk.cfg'}]) }}
+
 - name: "Extract specific files inside ISO"
   community.general.iso_extract:
     image: "{{ src_iso_file_path }}"
     dest: "{{ src_iso_dir_path }}"
-    files:
-      - 'boot/grub/grub.cfg'
-      - 'isolinux/isolinux.cfg'
-      - 'isolinux/gtk.cfg'
-      - 'md5sum.txt'
+    files: "{{ debian_boot_config_files | map(attribute='dest_file') | list + ['md5sum.txt'] }}"
 
 - name: "Update timeout for boot menu"
   ansible.builtin.replace:
     path: "{{ src_iso_dir_path }}/isolinux.cfg"
     regexp: "timeout 0"
     replace: "timeout 1"
+  when: not debian_arm64_installer
 
 - name: "Search string in md5sum.txt"
   ansible.builtin.shell: "grep '/install.386/' {{ src_iso_dir_path }}/md5sum.txt"
   ignore_errors: true
   register: result_search_str
+  when: not debian_arm64_installer
 
 - name: "Print the result of searching str in file md5sum.txt"
   ansible.builtin.debug: var=result_search_str
+  when: not debian_arm64_installer
 
 - name: "Set fact of Debian install type"
   ansible.builtin.set_fact:
     debian_install_type: |-
-      {%- if result_search_str.failed -%}install.amd
+      {%- if debian_arm64_installer -%}install.a64
+      {%- elif result_search_str.failed -%}install.amd
       {%- else -%}install.386
       {%- endif -%}
 
@@ -45,6 +63,7 @@
     path: "{{ src_iso_dir_path }}/isolinux.cfg"
     regexp: "default .*"
     replace: "default installgui"
+  when: not debian_arm64_installer
 
 # Add DPMS=-s\ 0 to boot command line to disable screen saver for debian installer
 - name: "Update Debian grub.cfg for autoinstall"
@@ -55,7 +74,7 @@
       set timeout=5
       menuentry "Automated installation" --id autoinstall {
           set background_color=black
-          linux /{{ debian_install_type }}/vmlinuz auto=true file=/cdrom/{{ unattend_install_file_name }} vga=788 "DPMS=-s 0" --- quiet
+          linux /{{ debian_install_type }}/vmlinuz auto=true file=/cdrom/{{ unattend_install_file_name }} {{ '' if debian_arm64_installer else 'vga=788 ' }}"DPMS=-s 0" --- quiet
           initrd /{{ debian_install_type }}/gtk/initrd.gz
       }
 
@@ -65,6 +84,7 @@
     path: "{{ src_iso_dir_path }}/gtk.cfg"
     regexp: 'initrd.gz'
     replace: 'initrd.gz auto=true file=/cdrom/{{ unattend_install_file_name }} "DPMS=-s 0"'
+  when: not debian_arm64_installer
 
 - name: "Update md5sum for Debian ISO files"
   ansible.builtin.shell: "{{ item }}"
@@ -76,6 +96,7 @@
   args:
     chdir: "{{ src_iso_dir_path }}"
   register: update_md5sum_result
+  when: not debian_arm64_installer or 'isolinux' not in item
 
 - name: "Print command output for updating files' md5sum"
   ansible.builtin.debug: var=update_md5sum_result
@@ -84,18 +105,9 @@
   community.general.iso_customize:
     src_iso: "{{ src_iso_file_path }}"
     dest_iso: "{{ rebuilt_unattend_iso_path }}"
-    add_files:
-      - src_file: "{{ src_iso_dir_path }}/grub.cfg"
-        dest_file: "boot/grub/grub.cfg"
-      - src_file: "{{ src_iso_dir_path }}/isolinux.cfg"
-        dest_file: "isolinux/isolinux.cfg"
-      - src_file: "{{ src_iso_dir_path }}/gtk.cfg"
-        dest_file: "isolinux/gtk.cfg"
-      - src_file: "{{ src_iso_dir_path }}/md5sum.txt"
-        dest_file: "md5sum.txt"
-      - src_file: "{{ new_unattend_install_conf }}"
-        dest_file: "{{ unattend_install_file_name }}"
-      - src_file: "{{ src_iso_dir_path }}/{{ pre_install_script_file }}"
-        dest_file: "{{ pre_install_script_file }}"
-      - src_file: "{{ src_iso_dir_path }}/{{ post_install_script_file }}"
-        dest_file: "{{ post_install_script_file }}"
+    add_files: >-
+      {{ debian_boot_config_files + [
+         {'src_file': src_iso_dir_path ~ '/md5sum.txt', 'dest_file': 'md5sum.txt'},
+         {'src_file': new_unattend_install_conf, 'dest_file': unattend_install_file_name},
+         {'src_file': src_iso_dir_path ~ '/' ~ pre_install_script_file, 'dest_file': pre_install_script_file},
+         {'src_file': src_iso_dir_path ~ '/' ~ post_install_script_file, 'dest_file': post_install_script_file}] }}
