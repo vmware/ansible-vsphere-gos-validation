@@ -95,9 +95,31 @@
           ansible.builtin.command: "{{ package_manage_cmd }}"
           delegate_to: "{{ vm_guest_ip }}"
           register: package_manage_result
+          changed_when: package_manage_result.rc == 0
+          vars:
+            package_transaction_output: "{{ package_manage_result.stdout | default('') ~ '\n' ~ package_manage_result.stderr | default('') }}"
+          failed_when: >-
+            package_manage_result.rc != 0 and not (
+              retry_photon_glib_introspection_conflict | default(false) | bool
+              and 'Testing transaction' in package_transaction_output
+              and 'Running transaction' not in package_transaction_output
+              and package_transaction_output is search(
+                'file \S*/girepository-1\.0/\S+\.typelib from install of glib-[^\n]+ conflicts with file from package gobject-introspection-'
+              )
+            )
 
         - name: "Display the result of '{{ package_manage_cmd }}'"
           ansible.builtin.debug: var=package_manage_result
+
+        - name: "Retry the build dependency transaction with matching GLib and GObject introspection packages"
+          ansible.builtin.command: "{{ package_manage_cmd }} glib gobject-introspection"
+          delegate_to: "{{ vm_guest_ip }}"
+          register: photon_glib_retry_result
+          when: package_manage_result.rc != 0
+
+        - name: "Display the result of the GLib and GObject introspection retry"
+          ansible.builtin.debug: var=photon_glib_retry_result
+          when: package_manage_result.rc != 0
 
     - name: "{{ package_manage_op }} packages on {{ guest_os_ansible_distribution }}"
       when: guest_os_family == "RedHat"
