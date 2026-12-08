@@ -58,7 +58,7 @@
 
 - debug: var=debian_install_type
 
-- name: "Update timeout for boot menu"
+- name: "Set the default isolinux boot entry"
   ansible.builtin.replace:
     path: "{{ src_iso_dir_path }}/isolinux.cfg"
     regexp: "default .*"
@@ -74,9 +74,11 @@
       set timeout=5
       menuentry "Automated installation" --id autoinstall {
           set background_color=black
-          linux /{{ debian_install_type }}/vmlinuz auto=true file=/cdrom/{{ unattend_install_file_name }} {{ '' if debian_arm64_installer else 'vga=788 ' }}"DPMS=-s 0" --- quiet
+          linux /{{ debian_install_type }}/vmlinuz auto=true file=/cdrom/{{ unattend_install_file_name }} {{ debian_video_option }}"DPMS=-s 0" --- quiet
           initrd /{{ debian_install_type }}/gtk/initrd.gz
       }
+  vars:
+    debian_video_option: "{{ '' if debian_arm64_installer else 'vga=788 ' }}"
 
 # Add DPMS=-s\ 0 to boot command line to disable screen saver for debian installer
 - name: "Update boot menu with preseed.cfg for Debian"
@@ -86,20 +88,26 @@
     replace: 'initrd.gz auto=true file=/cdrom/{{ unattend_install_file_name }} "DPMS=-s 0"'
   when: not debian_arm64_installer
 
-- name: "Update md5sum for Debian ISO files"
-  ansible.builtin.shell: "{{ item }}"
-  with_items:
-    - "sed -i '#./isolinux/isolinux.cfg#d' md5sum.txt"
-    - "echo \"`md5sum isolinux.cfg | awk '{print $1}'` ./isolinux/isolinux.cfg\" >>md5sum.txt"
-    - "sed -i '#./boot/grub/grub.cfg#d' md5sum.txt"
-    - "echo \"`md5sum grub.cfg | awk '{print $1}'` ./boot/grub/grub.cfg\" >>md5sum.txt"
-  args:
-    chdir: "{{ src_iso_dir_path }}"
-  register: update_md5sum_result
-  when: not debian_arm64_installer or 'isolinux' not in item
+- name: "Calculate MD5 checksums of Debian boot configuration files"
+  ansible.builtin.stat:
+    path: "{{ item.src_file }}"
+    checksum_algorithm: md5
+    get_mime: false
+  loop: "{{ debian_boot_config_files }}"
+  register: debian_boot_file_checksums
 
-- name: "Print command output for updating files' md5sum"
-  ansible.builtin.debug: var=update_md5sum_result
+- name: "Remove old checksums of Debian boot configuration files"
+  ansible.builtin.replace:
+    path: "{{ src_iso_dir_path }}/md5sum.txt"
+    regexp: '^[0-9a-fA-F]{32}[ \t]+\./{{ item.dest_file | regex_escape }}(?:\r?\n|$)'
+    replace: ""
+  loop: "{{ debian_boot_config_files }}"
+
+- name: "Add updated checksums of Debian boot configuration files"
+  ansible.builtin.lineinfile:
+    path: "{{ src_iso_dir_path }}/md5sum.txt"
+    line: "{{ item.stat.checksum }}  ./{{ item.item.dest_file }}"
+  loop: "{{ debian_boot_file_checksums.results }}"
 
 - name: "Rebuild Debian ISO image with fully auto install configs"
   community.general.iso_customize:
