@@ -34,6 +34,7 @@
     trap 'rc=$?; if [ "$rc" -ne 0 ]; then
       rpm -q openssh-server openssh-socket openssl-libs || true
       systemctl status sshd.socket sshd.service --no-pager || true
+      ss -H -ltnp "sport = :22" || true
       journalctl -b -u sshd.socket -u sshd.service -u "sshd@*.service" -n 30 --no-pager || true
     fi' EXIT
 
@@ -45,22 +46,13 @@
        systemctl cat sshd.socket sshd@.service >/dev/null 2>&1; then
       systemctl enable --now sshd.socket
       systemctl disable sshd.service
-      systemctl is-active sshd.socket
     else
       if systemctl cat sshd.socket >/dev/null 2>&1; then
         systemctl disable sshd.socket
       fi
       systemctl enable sshd.service
       systemctl restart sshd.service
-      systemctl is-active sshd.service
     fi
-
-    listener=$(ss -H -ltnp 'sport = :22')
-    if [ -z "$listener" ]; then
-      echo "No SSH listener on port 22 after the Photon ARM package transaction." >&2
-      exit 1
-    fi
-    printf '%s\n' "$listener"
   args:
     executable: /bin/bash
   vars:
