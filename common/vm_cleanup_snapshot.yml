@@ -9,31 +9,38 @@
 - name: Set the revert to snapshot name
   ansible.builtin.set_fact:
     revert_to_snapshot_name: "{{ revert_to_snapshot | default('') }}"
-- ansible.builtin.debug:
+- name: "Display the snapshot cleanup plan"
+  ansible.builtin.debug:
     msg: "Will revert to snapshot: '{{ revert_to_snapshot_name if revert_to_snapshot_name else 'N/A' }}' firstly if specified or exists, then remove all snapshots"
 
-# Get current snapshot info
-- include_tasks: vm_get_snapshot_facts.yml
+- name: "Get current snapshot information"
+  include_tasks: vm_get_snapshot_facts.yml
 
 - name: Set fact of the number of snapshots
   ansible.builtin.set_fact:
     snapshots_num: "{{ vm_snapshot_facts.guest_snapshots.snapshots | length if (not (vm_snapshot_facts.failed | default(false) | bool) and vm_snapshot_facts.guest_snapshots | length != 0) else 0 }}"
 
-# Do nothing if no snapshot exists
-- ansible.builtin.debug:
+- name: "Report that no snapshots were found"
+  ansible.builtin.debug:
     msg: "Skip cleanup existing snapshots of VM since no snapshot found."
   when: snapshots_num | int == 0
 
-# Check if specified snapshot exists and revert to it
-- block:
-    - ansible.builtin.debug:
+- name: "Clean up existing snapshots"
+  when: snapshots_num | int != 0
+  block:
+    - name: "Display the number of existing snapshots"
+      ansible.builtin.debug:
         msg: "The number of existing snapshots: {{ snapshots_num }}"
     - name: Set fact of the current snapshot
       ansible.builtin.set_fact:
         current_snapshot_name: "{{ vm_snapshot_facts.guest_snapshots.current_snapshot.name }}"
-    - ansible.builtin.debug:
+    - name: "Display the current snapshot"
+      ansible.builtin.debug:
         msg: "Current snapshot is: {{ current_snapshot_name }}"
-    - block:
+    - name: "Check and revert to the requested snapshot"
+      when:
+        - revert_to_snapshot_name | length > 0
+      block:
         - name: "Set '{{ revert_to_snapshot_name }}' existence status to false"
           ansible.builtin.set_fact:
             revert_to_snapshot_exists: false
@@ -42,20 +49,19 @@
             revert_to_snapshot_exists: true
           when: item.name == revert_to_snapshot_name
           with_items: "{{ vm_snapshot_facts.guest_snapshots.snapshots }}"
-        - ansible.builtin.debug:
+        - name: "Display whether the requested snapshot exists"
+          ansible.builtin.debug:
             msg: "Revert to snapshot '{{ revert_to_snapshot_name }}' exists: {{ revert_to_snapshot_exists }}"
         - name: Cleanup snapshots failed
           ansible.builtin.fail:
             msg: "Not find specified snapshot '{{ revert_to_snapshot_name }}' to revert, please make sure variable 'revert_to_snapshot' is set correctly."
           when: not (revert_to_snapshot_exists | bool)
-        - include_tasks: vm_revert_snapshot.yml
+        - name: "Revert to the requested snapshot"
+          include_tasks: vm_revert_snapshot.yml
           vars:
             snapshot_name: "{{ revert_to_snapshot_name }}"
-      when:
-        - revert_to_snapshot_name | length > 0
 
     - name: Delete all existing snapshots
       include_tasks: vm_remove_snapshot.yml
       vars:
         snapshot_remove_all: true
-  when: snapshots_num | int != 0

@@ -68,47 +68,49 @@
             - fail_message
           when: text_in_screenshot | length > 0
 
-    - name: "Download VM's VMX file and vmware.log"
-      include_tasks: esxi_download_datastore_file.yml
-      vars:
-        src_datastore: "{{ datastore }}"
-        src_file_path: "{{ vm_dir_name }}/{{ item }}"
-        dest_file_path: "{{ current_test_log_folder }}/{{ item }}"
-        download_file_fail_ignore: true
-      with_items:
-        - "{{ vm_vmx_path | default(vm_name ~ '.vmx') | basename }}"
-        - "vmware.log"
+    - name: "Collect and inspect VM datastore files"
       when: vm_dir_name is defined and vm_dir_name | length > 0
-
-    - name: "Set fact of the downloaded vmware.log file"
-      ansible.builtin.set_fact:
-        download_fail_vmware_log: "{{ datastore_file_download_result.dest }}"
-      when:
-        - datastore_file_download_success is defined and datastore_file_download_success | bool
-        - datastore_file_download_result.dest is defined
-        - datastore_file_download_result.dest | basename == "vmware.log"
-
-    - name: "Check Windows guest BSOD in vmware.log"
-      when:
-        - gosv_test_suite == 'windows'
-        - download_fail_vmware_log | length > 0
       block:
-        - name: "Look up Windows guest BSOD in vmware.log"
-          ansible.builtin.set_fact:
-            winbsod_in_vmware_log: "{{ lookup('file', datastore_file_download_result.dest) | regex_findall('.*WinBSOD:.*') }}"
+        - name: "Download VM's VMX file and vmware.log"
+          include_tasks: esxi_download_datastore_file.yml
+          vars:
+            src_datastore: "{{ datastore }}"
+            src_file_path: "{{ vm_dir_name }}/{{ item }}"
+            dest_file_path: "{{ current_test_log_folder }}/{{ item }}"
+            download_file_fail_ignore: true
+          with_items:
+            - "{{ vm_vmx_path | default(vm_name ~ '.vmx') | basename }}"
+            - "vmware.log"
 
-        - name: "Detect Windows guest BSOD from vmware.log"
-          when: winbsod_in_vmware_log | length > 0
+        - name: "Set fact of the downloaded vmware.log file"
+          ansible.builtin.set_fact:
+            download_fail_vmware_log: >-
+              {{ datastore_file_download_result.dest
+                 if datastore_file_download_success | default(false) | bool
+                 and datastore_file_download_result.dest | default('') | basename == 'vmware.log'
+                 else '' }}
+
+        - name: "Check Windows guest BSOD in vmware.log"
+          when:
+            - gosv_test_suite == 'windows'
+            - download_fail_vmware_log | default('') | length > 0
           block:
-            - name: "Collect VM support bundle"
-              include_tasks: esxi_get_vm_support_bundle.yml
-            - name: "Collect VM suspended state and memory files"
-              include_tasks: vm_get_suspend_memory.yml
-            - name: "Print WinBSOD logs in vmware.log"
-              ansible.builtin.debug:
-                msg: "{{ winbsod_in_vmware_log }}"
-              tags:
-                - fail_message
+            - name: "Look up Windows guest BSOD in vmware.log"
+              ansible.builtin.set_fact:
+                winbsod_in_vmware_log: "{{ lookup('file', download_fail_vmware_log) | regex_findall('.*WinBSOD:.*') }}"
+
+            - name: "Detect Windows guest BSOD from vmware.log"
+              when: winbsod_in_vmware_log | length > 0
+              block:
+                - name: "Collect VM support bundle"
+                  include_tasks: esxi_get_vm_support_bundle.yml
+                - name: "Collect VM suspended state and memory files"
+                  include_tasks: vm_get_suspend_memory.yml
+                - name: "Print WinBSOD logs in vmware.log"
+                  ansible.builtin.debug:
+                    msg: "{{ winbsod_in_vmware_log }}"
+                  tags:
+                    - fail_message
 
     - name: "Take a snapshot at VM current state"
       include_tasks: vm_take_snapshot.yml

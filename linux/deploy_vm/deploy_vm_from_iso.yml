@@ -42,7 +42,9 @@
 
 - name: "Generate unattend install ISO file"
   include_tasks: create_unattend_install_iso.yml
-  when: unattend_install_conf | length > 0
+  when:
+    - unattend_install_conf is defined
+    - unattend_install_conf | length > 0
 
 - name: "Compose VM CDROMs to mount OS install ISO files"
   include_tasks: ../../common/compose_vm_cdroms.yml
@@ -68,7 +70,10 @@
     - unattend_install_conf | lower is not search('minimal|server_without_gui|ubuntu/server')
 
 - name: "Set video memory size"
-  when: vm_video_memory_mb is defined and vm_video_memory_mb | int > 0
+  when:
+    - vm_video_memory_mb is defined
+    - vm_video_memory_mb | string | length > 0
+    - vm_video_memory_mb | int > 0
   block:
     - name: "Get VM's video card info"
       include_tasks: ../../common/vm_get_video_card.yml

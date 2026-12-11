@@ -19,6 +19,7 @@
     fail_msg: "At least one of parameters 'rule_name' or 'rule_enabled' is incorrect"
 
 - name: "Set fact of allowing all hosts or not"
+  when: rule_enabled | bool
   block:
     - name: "Set fact of allowing all hosts to 'true'"
       ansible.builtin.set_fact:
@@ -28,6 +29,9 @@
         - rule_allowed_networks is undefined or rule_allowed_networks | length == 0
 
     - name: "Check rule allowed IP addresses and networks"
+      when:
+        (rule_allowed_ip is defined and rule_allowed_ip | length > 0) or
+        (rule_allowed_networks is defined and rule_allowed_networks | length > 0)
       block:
         - name: "Check rule allowed IP addresses"
           ansible.builtin.assert:
@@ -52,10 +56,6 @@
         - name: "Set fact of allowing all hosts to 'false'"
           ansible.builtin.set_fact:
             rule_allowed_all: false
-      when:
-        (rule_allowed_ip is defined and rule_allowed_ip | length > 0) or
-        (rule_allowed_networks is defined and rule_allowed_networks | length > 0)
-  when: rule_enabled | bool
 
 - name: "Set the config operation for ESXi host firewall rule '{{ rule_name }}'"
   ansible.builtin.set_fact:
