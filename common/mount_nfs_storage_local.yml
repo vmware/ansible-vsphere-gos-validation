@@ -12,23 +12,24 @@
   ansible.builtin.assert:
     that:
       - nfs_server_path is defined
-      - nfs_server_path
+      - nfs_server_path | length > 0
       - nfs_server_path.split(':') | length == 2
     fail_msg: "nfs_server_path parameter must be set and in this format 'nfs_server:nfs_volume'."
 
-- block:
-    # Create a temporary directory to mount NFS storage
-    - include_tasks: create_temp_file_dir.yml
+- name: "Use temporary directory when NFS mount directory is not specified or empty"
+  when: nfs_mount_dir is undefined or nfs_mount_dir | length == 0
+  block:
+    - name: "Create a temporary directory to mount NFS storage"
+      include_tasks: create_temp_file_dir.yml
       vars:
         tmp_state: "directory"
         tmp_prefix: "nfs_"
     - name: "Set fact of the mount dir"
       ansible.builtin.set_fact:
         nfs_mount_dir: "{{ tmp_path }}"
-  when: nfs_mount_dir is undefined
 
-# Mount NFS share folder locally
-- include_tasks: local_mount.yml
+- name: "Mount NFS share folder locally"
+  include_tasks: local_mount.yml
   vars:
     mount_src: "{{ nfs_server_path }}"
     mount_path: "{{ nfs_mount_dir }}"
@@ -36,4 +37,4 @@
 
 - name: "Set fact of the NFS mount result"
   ansible.builtin.set_fact:
-    nfs_mounted: "{% if mount_result is defined and mount_result.changed %}True{% else %}False{% endif %}"
+    nfs_mounted: "{% if mount_result is defined and mount_result.changed | bool %}True{% else %}False{% endif %}"

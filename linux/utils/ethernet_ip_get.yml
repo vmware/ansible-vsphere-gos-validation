@@ -22,6 +22,7 @@
 #  all_ip_in_guest: all IPv4 and IPv6 addresses
 #
 - name: "Get Ethernet info dict in guest"
+  when: all_ip is undefined or not (all_ip | bool)
   block:
     - name: "Initialize variable of Ethernet info dict"
       ansible.builtin.set_fact:
@@ -44,9 +45,10 @@
 
     - name: "Display the Ethernet info dict"
       ansible.builtin.debug: var=ethernets
-  when: all_ip is undefined or not all_ip
+      when: enable_debug | default(true) | bool
 
 - name: "Get IP address in guest"
+  when: all_ip is defined and all_ip | bool
   block:
     - name: Get IP in guest
       ansible.builtin.shell: ip -br addr show | grep -v lo  | grep -v virbr | awk '{OFS="\n";i=3; while (i<=NF) {print $i; i++}}' | grep '/' | cut -d '/' -f 1
@@ -58,5 +60,4 @@
         all_ip_in_guest: "{{ result.stdout_lines }}"
 
     - ansible.builtin.debug: var=all_ip_in_guest
-      when: enable_debug
-  when: all_ip is defined and all_ip
+      when: enable_debug | default(true) | bool
