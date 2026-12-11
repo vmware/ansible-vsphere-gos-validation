@@ -5,17 +5,35 @@
   ansible.builtin.set_fact:
     nvmeutil_path: 'C:\nvmeutil.exe'
 
-- name: "Verify the nvmeutil.exe download URL is configured"
+- name: "Check for nvmeutil.exe in guest OS"
+  ansible.windows.win_stat:
+    path: "{{ nvmeutil_path }}"
+    get_checksum: false
+  delegate_to: "{{ vm_guest_ip }}"
+  register: nvmeutil_file
+  ignore_unreachable: true
+
+- name: "Verify the nvmeutil.exe path is usable"
   ansible.builtin.assert:
     that:
-      - win_nvmeutil_download_url | default('') | trim | length > 0
-    fail_msg: "Set win_nvmeutil_download_url in your testing variables file to download nvmeutil.exe."
+      - not (nvmeutil_file.unreachable | default(false) | bool)
+      - not nvmeutil_file.stat.exists or nvmeutil_file.stat.isreg
+    fail_msg: "Could not use '{{ nvmeutil_path }}' as an executable file in guest OS {{ vm_guest_ip }}."
 
-- name: "Download nvmeutil.exe in guest OS"
-  include_tasks: ../utils/win_download_file_via_module.yml
-  vars:
-    file_url: "{{ win_nvmeutil_download_url }}"
-    dst_file: "{{ nvmeutil_path }}"
+- name: "Download nvmeutil.exe if missing in guest OS"
+  when: not nvmeutil_file.stat.exists
+  block:
+    - name: "Verify the nvmeutil.exe download URL is configured"
+      ansible.builtin.assert:
+        that:
+          - win_nvmeutil_download_url | default('') | trim | length > 0
+        fail_msg: "Set win_nvmeutil_download_url in your testing variables file to download nvmeutil.exe."
+
+    - name: "Download nvmeutil.exe in guest OS"
+      include_tasks: ../utils/win_download_file_via_module.yml
+      vars:
+        file_url: "{{ win_nvmeutil_download_url }}"
+        dst_file: "{{ nvmeutil_path }}"
 
 # Run after the new disk has been formatted and assigned drive_letter_new.
 - name: "Initialize the Native NVMe disk test"
