@@ -21,10 +21,12 @@
     kernel_autoload_modules:
       - vmci
 
-- name: "Exclude VMCI checks on FreeBSD ARM64"
+- name: "Adjust driver checks on FreeBSD ARM64"
   ansible.builtin.set_fact:
     inbox_drivers_files: "{{ inbox_drivers_files | difference(['/boot/kernel/vmci.ko']) }}"
     kernel_autoload_modules: "{{ kernel_autoload_modules | difference(['vmci']) }}"
+    # virtio_balloon is provided as a module rather than built into the ARM64 GENERIC kernel.
+    kernel_builtin_devices: "{{ kernel_builtin_devices | difference(['virtio_balloon']) }}"
   when: guest_os_ansible_architecture in ['arm64', 'aarch64']
 
 - name: "Update autoload modules when guest OS has open-vm-tools"
