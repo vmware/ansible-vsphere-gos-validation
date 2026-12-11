@@ -21,6 +21,14 @@
     kernel_autoload_modules:
       - vmci
 
+- name: "Adjust driver checks on FreeBSD ARM64"
+  ansible.builtin.set_fact:
+    inbox_drivers_files: "{{ inbox_drivers_files | difference(['/boot/kernel/vmci.ko']) }}"
+    kernel_autoload_modules: "{{ kernel_autoload_modules | difference(['vmci']) }}"
+    # virtio_balloon is provided as a module rather than built into the ARM64 GENERIC kernel.
+    kernel_builtin_devices: "{{ kernel_builtin_devices | difference(['virtio_balloon']) }}"
+  when: guest_os_ansible_architecture in ['arm64', 'aarch64']
+
 - name: "Update autoload modules when guest OS has open-vm-tools"
   ansible.builtin.set_fact:
     kernel_autoload_modules: "{{ kernel_autoload_modules + ['vmmemctl'] }}"
@@ -39,7 +47,7 @@
       - stat_driver_file.stat is defined
       - stat_driver_file.stat.exists is defined
       - stat_driver_file.stat.exists
-    fail_msg: "Inbox driver file {{ stat_driver_file.stat.path }} doesn't exist"
+    fail_msg: "Inbox driver file {{ stat_driver_file.item }} doesn't exist"
   with_items: "{{ stat_drivers_files.results }}"
   loop_control:
     loop_var: stat_driver_file
