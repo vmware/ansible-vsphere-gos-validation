@@ -41,20 +41,32 @@
           vars:
             create_test_case_folder: true
 
-        - name: "Skip test case"
+        - name: "Skip WSL 2 test on unsupported Windows client guests"
           include_tasks: ../../common/skip_test_case.yml
           vars:
             skip_msg: >-
               WSL 2 test is not supported by {{ guest_os_ansible_distribution }}
               ({{ guest_os_ansible_architecture }}, build {{ guest_os_build_num }}).
-              This test requires 64-bit Windows 10 build 19041 or later, Windows 11,
-              or Windows Server 2022 or later.
+              This test requires 64-bit Windows 10 build 19041 or later, or Windows 11.
             skip_reason: "Not Supported"
-          when: >
-            (guest_os_ansible_distribution_major_ver | int < 10) or
-            (guest_os_ansible_architecture == '32-bit') or
-            (guest_os_product_type == 'server' and guest_os_build_num | int < 20348) or
-            (guest_os_product_type == 'client' and guest_os_build_num | int < 19041)
+          when:
+            - guest_os_product_type == 'client'
+            - >-
+              (guest_os_ansible_distribution_major_ver | int < 10) or
+              (guest_os_ansible_architecture == '32-bit') or
+              (guest_os_build_num | int < 19041)
+
+        - name: "Skip WSL 2 test on unsupported Windows server guests"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: >-
+              WSL 2 test is not supported by {{ guest_os_ansible_distribution }}
+              ({{ guest_os_ansible_architecture }}, build {{ guest_os_build_num }}).
+              This test requires 64-bit Windows Server 2022 build 20348 or later.
+            skip_reason: "Not Supported"
+          when:
+            - guest_os_product_type == 'server'
+            - guest_os_build_num | int < 20348
 
         - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
