@@ -39,9 +39,24 @@
       ansible.builtin.shell: "dmesg | grep SMP | grep package"
       delegate_to: "{{ vm_guest_ip }}"
       register: get_cpu_cores_results
+      failed_when: >-
+        get_cpu_cores_results.rc != 0 and
+        not (guest_os_ansible_architecture in ['arm64', 'aarch64'] and
+             get_cpu_cores_results.rc == 1)
 
     - name: "Display the result to get socket(s) and core(s) info"
       ansible.builtin.debug: var=get_cpu_cores_results
+
+    - name: "Block CPU topology validation when FreeBSD ARM64 reports no socket/core information"
+      include_tasks: ../../common/skip_test_case.yml
+      vars:
+        skip_msg: >-
+          Cannot validate cores per socket on FreeBSD ARM64 because the guest boot log
+          does not report socket/core topology. The CPU count alone cannot verify cores per socket.
+        skip_reason: "Blocked"
+      when:
+        - guest_os_ansible_architecture in ['arm64', 'aarch64']
+        - get_cpu_cores_results.rc == 1
 
     - name: "Set the fact of CPU number and cores in guest"
       ansible.builtin.set_fact:
