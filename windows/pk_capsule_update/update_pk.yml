@@ -1,0 +1,79 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+- name: "Set the fact for the drive letter"
+  ansible.builtin.set_fact:
+    drive_letter_new: 'Z'
+
+- name: "Set the facts for the pkupdatefw driver"
+  ansible.builtin.set_fact:
+    pkupdatefw_nfs_dir: "{{ drive_letter_new }}:\\pkupdatefw"
+    pkupdatefw_dest_dir: 'C:\\pkupdatefw'
+
+- name: "Set mount command for accessing the shared folder"
+  ansible.builtin.set_fact:
+    win_nfs_mount_cmd: |-
+      {%- if windows_nfs_username is defined and windows_nfs_username | length > 0  and 
+        windows_nfs_password is defined and windows_nfs_password | length > 0  -%}
+      {{ 'net use ' ~ drive_letter_new ~ ': ' ~ windows_nfs_share ~ ' ' ~ windows_nfs_password ~ ' /user:' ~ windows_nfs_username }}
+      {%- else -%}
+      {{ 'net use ' ~ drive_letter_new ~ ': ' ~ windows_nfs_share }}
+      {%- endif -%}
+  no_log: "{{ hide_secrets | default(false) }}"
+
+- name: "Copy pkupdatefw files to guest OS"
+  include_tasks: ../utils/win_execute_cmd.yml
+  vars:
+    win_execute_cmd_no_log: "{{ hide_secrets | default(false) }}"
+    win_powershell_cmd: >-
+      {{ win_nfs_mount_cmd }};
+      if (-not (Test-Path -Path '{{ pkupdatefw_dest_dir }}')) { New-Item -ItemType Directory -Path '{{ pkupdatefw_dest_dir }}' -Force; };
+      Copy-Item -Path '{{ pkupdatefw_nfs_dir }}\*' -Destination '{{ pkupdatefw_dest_dir }}' -Recurse -Force -ErrorAction Stop;
+      net use {{ drive_letter_new }}: /delete
+
+- name: "Install the pkupdatefw driver"
+  include_tasks: ../utils/win_execute_cmd.yml
+  vars:
+    win_powershell_cmd: >-
+      pnputil /add-driver "{{ pkupdatefw_dest_dir }}\*.inf" /install
+    win_execute_cmd_ignore_error: true
+
+- name: "Shutdown the VM"
+  include_tasks: ../utils/win_shutdown_restart.yml
+  vars:
+    set_win_power_state: "shutdown"
+
+- name: "Poweron VM"
+  include_tasks: ../../common/vm_set_power_state.yml
+  vars:
+    vm_power_state_set: "powered-on"
+- name: "Get VM IP address"
+  include_tasks: ../utils/win_update_inventory.yml
+
+- name: "Check if the driver needs restart"
+  include_tasks: ../utils/win_execute_cmd.yml
+  vars:
+    win_powershell_cmd: >-
+      @(Get-PnpDevice | Where-Object {
+          $_.Problem -eq 14 -and $_.FriendlyName -eq "Platform Key Firmware From Host"}).Count -eq 0
+
+- name: "Restart guest OS"
+  include_tasks: ../utils/win_shutdown_restart.yml
+  vars:
+    set_win_power_state: "restart"
+  when: 
+    - not (win_powershell_cmd_output.failed | bool)
+    - win_powershell_cmd_output.stdout_lines[0].strip() == "False"
+
+- name: "Get the PK from the guest OS after installing the pkupdatefw driver"
+  include_tasks: ../utils/win_execute_cmd.yml
+  vars:
+    win_powershell_cmd: >-
+      (Get-SecureBootUEFI -Name PK -Decoded).Subject -match 'Windows OEM Devices PK'
+
+- name: "Verify if PK is valid"
+  ansible.builtin.assert:
+    that:
+      - not (win_powershell_cmd_output.failed | bool)
+      - win_powershell_cmd_output.stdout_lines[0].strip() == "True"
+    fail_msg: "PK is not valid"
