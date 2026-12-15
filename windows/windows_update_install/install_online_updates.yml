@@ -56,6 +56,14 @@
   include_tasks: ../utils/win_remove_updates_package.yml
   vars:
     restart_os_after_cleanup: true
+    restart_query_user_ignore_error: true
+
+# Make the AutoLogon effective.
+- name: "Restart OS again if querying user failed in previous restart"
+  include_tasks: ../utils/win_shutdown_restart.yml
+  vars:
+    set_win_power_state: "restart"
+  when: not (query_user_succeeded | bool)
 
 # For internal existing VM test scenario.
 # If guest OS has been updated, take a new base snapshot and remove the old one.
