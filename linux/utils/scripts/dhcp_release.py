@@ -211,7 +211,7 @@ def main():
             raise ValueError("Invalid MAC length")
         mac_bytes = struct.pack('!6B', *mac_parts)
     except Exception as e:
-        print("Invalid MAC address format: %s" % mac_str)
+        print("Invalid MAC address format")
         sys.exit(1)
 
     # Build DHCP Release packet
@@ -225,6 +225,8 @@ def main():
 
     try:
         ciaddr = socket.inet_aton(client_ip)
+        if ciaddr == b'\x00' * 4:
+            raise ValueError("Client IP must be a specific local IPv4 address")
         yiaddr = socket.inet_aton('0.0.0.0')
         siaddr = socket.inet_aton('0.0.0.0')
         giaddr = socket.inet_aton('0.0.0.0')
@@ -271,7 +273,6 @@ def main():
     print("  Interface:  %s" % iface)
     print("  Client IP:  %s" % client_ip)
     print("  Server IP:  %s" % server_ip)
-    print("  MAC Addr:   %s" % mac_str)
 
     # Send packet
     sock = None
@@ -280,11 +281,12 @@ def main():
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         
-        # Try to bind to port 68
+        # Keep the client address scoped even if port 68 is unavailable.
+        source_ip = socket.inet_ntoa(ciaddr)
         try:
-            sock.bind(('0.0.0.0', 68))
-        except Exception:
-            pass
+            sock.bind((source_ip, 68))
+        except socket.error:
+            sock.bind((source_ip, 0))
 
         # Try to bind to specific interface
         try:
