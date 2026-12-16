@@ -1,0 +1,177 @@
+#!/usr/bin/python3
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+"""Drive Mint 27's ISO-provided Live Installer backend in a new validation VM."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def configure_accounts(setup):
+    # Keep password hashes out of command arguments and the serial log.
+    run("chroot", "/target", "adduser", "--disabled-password", "--gecos", setup.real_name, setup.username)
+    run("chroot", "/target", "usermod", "-aG", "sudo,adm", setup.username)
+    password_hash = {{ vm_password_hash | to_json }}
+    run("chroot", "/target", "chpasswd", "-e", input=f"{setup.username}:{password_hash}\n")
+    sudoers = Path("/target/etc/sudoers.d") / setup.username
+    sudoers.write_text(f"{setup.username} ALL=(ALL) NOPASSWD:ALL\n")
+    sudoers.chmod(0o440)
+
+
+def configure_target(setup):
+    # start_installation() locks root after creating the regular user.
+    run("chroot", "/target", "chpasswd", "-e", input="root:" + {{ vm_password_hash | to_json }} + "\n")
+    key = {{ ssh_public_key | to_json }} + "\n"
+    for home in (Path("/target/root"), Path("/target/home") / setup.username):
+        directory = home / ".ssh"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.chmod(0o700)
+        authorized_keys = directory / "authorized_keys"
+        authorized_keys.write_text(key)
+        authorized_keys.chmod(0o600)
+    run("chroot", "/target", "chown", "-R", f"{setup.username}:{setup.username}", f"/home/{setup.username}/.ssh")
+
+    environment = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    run("chroot", "/target", "apt-get", "update", env=environment)
+    run("chroot", "/target", "apt-get", "install", "-y",
+        "openssh-server", "open-vm-tools", "open-vm-tools-desktop",
+        "build-essential", "python3-apt", "curl", env=environment)
+
+    ssh_config = Path("/target/etc/ssh/sshd_config.d/00-gosv.conf")
+    ssh_config.parent.mkdir(parents=True, exist_ok=True)
+    ssh_config.write_text("PermitRootLogin yes\nPasswordAuthentication yes\n")
+    run("chroot", "/target", "ssh-keygen", "-A")
+    Path("/target/run/sshd").mkdir(parents=True, exist_ok=True)
+    run("chroot", "/target", "/usr/sbin/sshd", "-t")
+    run("chroot", "/target", "systemctl", "enable", "ssh", "open-vm-tools")
+
+    lightdm_config = Path("/target/etc/lightdm/lightdm.conf.d/90-gosv.conf")
+    lightdm_config.parent.mkdir(parents=True, exist_ok=True)
+    lightdm_config.write_text(f"[Seat:*]\nautologin-user={setup.username}\nautologin-user-timeout=0\n")
+    run("chroot", "/target", "systemctl", "set-default", "graphical.target")
+
+
+def main():
+    if "gosv.autoinstall=1" not in Path("/proc/cmdline").read_text().split():
+        raise RuntimeError("Missing GOSV automatic installation boot flag")
+    if not Path("/sys/firmware/efi").is_dir():
+        raise RuntimeError("Linux Mint automatic installation requires EFI boot")
+    if not Path("/cdrom/casper/filesystem.squashfs").is_file():
+        raise RuntimeError("Linux Mint live installation medium is missing")
+    print({{ autoinstall_start_msg | to_json }}, flush=True)
+    for _ in range(120):
+        addresses = json.loads(run("ip", "-j", "-4", "addr", "show", "scope", "global", capture_output=True).stdout)
+        ipv4 = [addr["local"] for interface in addresses for addr in interface.get("addr_info", [])]
+        if ipv4:
+            print({{ autoinstall_ipv4_msg | to_json }} + ipv4[0], flush=True)
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError("No DHCP IPv4 address obtained in the live environment")
+
+    disk = "/dev/{{ boot_disk_name }}"
+    devices = json.loads(run("lsblk", "--json", "--output", "PATH,TYPE,RO,MOUNTPOINTS", disk, capture_output=True).stdout)["blockdevices"]
+    if len(devices) != 1 or devices[0]["type"] != "disk" or devices[0]["ro"]:
+        raise RuntimeError(f"Expected a writable installation disk at {disk}")
+
+    def has_mount(device):
+        return any(device.get("mountpoints") or []) or any(has_mount(child) for child in device.get("children", []))
+
+    if has_mount(devices[0]):
+        raise RuntimeError(f"Refusing to partition mounted disk {disk}")
+
+    sys.path.insert(0, "/usr/lib/live-installer")
+    from installer import InstallerEngine, Setup
+    import partitioning
+
+    setup = Setup()
+    setup.is_mint = True
+    setup.oem_mode = False
+    setup.oem_config = False
+    setup.language = "en_US"
+    setup.timezone = "US/Eastern"
+    setup.keyboard_model = "pc105"
+    setup.keyboard_layout = "us"
+    setup.keyboard_variant = ""
+    setup.username = {{ new_user | to_json }}
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", setup.username) or setup.username == "root":
+        raise RuntimeError("Mint installation requires a valid regular user name")
+    setup.real_name = setup.username
+    setup.hostname = "mint-{{ current_test_timestamp }}"
+    setup.autologin = True
+    setup.disk = disk
+    setup.diskname = disk
+    setup.grub_device = disk
+    setup.gptonefi = True
+    setup.automated = True
+    setup.partitions = []
+    setup.disks = []
+    setup.luks = False
+    setup.ecryptfs = False
+    setup.skip_mount = False
+    # The partitioning backend normally gets this reference from the GTK window.
+    partitioning.installer = SimpleNamespace(setup=setup)
+
+    class UnattendedInstaller(InstallerEngine):
+        def setup_user(self):
+            configure_accounts(self.setup)
+
+    engine = UnattendedInstaller(setup)
+    completed = False
+
+    def progress(percentage, pulse, done, message):
+        nonlocal completed
+        print(f"Live Installer [{percentage}%]: {message}", flush=True)
+        completed = completed or done
+
+    def critical_error(message=""):
+        raise RuntimeError(message)
+
+    engine.set_progress_hook(progress)
+    engine.set_error_hook(critical_error)
+    engine.start_installation()
+    if not os.path.ismount("/target"):
+        raise RuntimeError("Live Installer did not mount the installed root filesystem")
+    configure_target(setup)
+    engine.finish_installation()
+    if not completed:
+        raise RuntimeError("Live Installer did not report completion")
+
+    # finish_installation() unmounts /target. Verify the generated boot config
+    # from the installed disk before announcing success to the controller.
+    run("mount", "-o", "ro", engine.auto_root_partition, "/target")
+    try:
+        grub = Path("/target/boot/grub/grub.cfg").read_text()
+        if "menuentry " not in grub:
+            raise RuntimeError("Installed GRUB configuration has no boot entries")
+        boot = Path("/target/boot")
+        if not any(boot.glob("vmlinuz-*")) or not any(boot.glob("initrd.img-*")):
+            raise RuntimeError("Installed kernel or initrd is missing")
+        run("mount", "-o", "ro", engine.auto_efi_partition, "/target/boot/efi")
+        try:
+            if not any(p.is_file() and p.suffix.lower() == ".efi" for p in (boot / "efi/EFI").rglob("*")):
+                raise RuntimeError("Installed EFI bootloader is missing")
+        finally:
+            run("umount", "/target/boot/efi")
+    finally:
+        run("umount", "/target")
+    run("sync")
+    print({{ autoinstall_complete_msg | to_json }}, flush=True)
+    run("systemctl", "poweroff")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(f"Autoinstall failed: {error}", file=sys.stderr, flush=True)
+        sys.exit(1)
