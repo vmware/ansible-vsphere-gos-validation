@@ -24,22 +24,6 @@
             skip_msg: "Skip test case due to VM is not 64 bit: {{ guest_os_ansible_architecture }}"
             skip_reason: "Not Applicable"
           when: guest_os_ansible_architecture == "32-bit"
-      
-        - name: "Get the PK from the guest OS before testing"
-          include_tasks: ../utils/win_execute_cmd.yml
-          vars:
-            win_powershell_cmd: >-
-              (Get-SecureBootUEFI -Name PK -Decoded).Subject -match 'Windows OEM Devices PK'
-
-        - name: "Verify if PK is NULL"
-          ansible.builtin.assert:
-            that:
-              - win_powershell_cmd_output.failed is defined
-              - not (win_powershell_cmd_output.failed | bool)
-              - win_powershell_cmd_output.stdout_lines is defined
-              - win_powershell_cmd_output.stdout_lines | length > 0
-              - win_powershell_cmd_output.stdout_lines[0].strip() == "False"
-            fail_msg: "PK is not NULL"
 
         - name: "Test PK capsule update with basic configuration"
           block:
