@@ -24,14 +24,14 @@
           vars:
             create_test_case_folder: true
 
-        - name: "Skip test case for not supported OS '{{ guest_os_ansible_architecture }}'"
+        - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
           vars:
             skip_msg: "Skip test case due to Hyper-V compatible hardware is 64bit processor, this guest OS is: {{ guest_os_ansible_architecture }}."
             skip_reason: "Not Supported"
           when: guest_os_ansible_architecture == "32-bit"
 
-        - name: "Skip test case for not supported OS edition '{{ guest_os_edition }}'"
+        - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
           vars:
             skip_msg: "Skip test case due to EFLOW supported OS edition is 'Pro' or 'Enterprise', this guest OS is: {{ guest_os_edition }}."
@@ -40,16 +40,30 @@
             - guest_os_edition | lower not in ['pro', 'enterprise']
             - guest_os_product_type == 'client'
 
-        - name: "Skip test case for not supported OS '{{ guest_os_ansible_distribution_major_ver }} {{ guest_os_build_num }}'"
+        - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
           vars:
-            skip_msg:
-              - "Skip test case due to EFLOW supported version is 'Windows 10/Windows Server 2019 minimum build 17763 with all current cumulative updates installed' and 'Windows 11/Windows Server 2022'."
-              - "This guest OS major version: {{ guest_os_ansible_distribution_major_ver }}, build number: {{ guest_os_build_num }}."
+            skip_msg: >-
+              Skip test case due to EFLOW supported version is 'Windows 10/Windows Server 2019 minimum build 17763
+              with all current cumulative updates installed', 'Windows 11/Windows Server 2022' and later.
+              This guest OS major version: {{ guest_os_ansible_distribution_major_ver }}, build number: {{ guest_os_build_num }}.
             skip_reason: "Not Supported"
           when: >
             (guest_os_ansible_distribution_major_ver | int == 10 and guest_os_build_num | int < 17763) or
             (guest_os_ansible_distribution_major_ver | int < 10)
+
+        # EFLOW requires HNS API 9.2 on Windows clients. The HNS component manifest
+        # in KB4487044 (build 17763.316) specifies API 9.1. KB4482887 (build 17763.348,
+        # released March 1, 2019) is the first public 17763 update to specify API 9.2.
+        - name: "Skip test case"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: >-
+              Skipping EFLOW deployment on Windows build {{ win_os_version_build }}. EFLOW requires HNS API 9.2 or later,
+              first available on this Windows branch in build 17763.348 (KB4482887).
+              Please install the latest Windows Updates in guest OS.
+            skip_reason: "Not Applicable"
+          when: win_os_version_build is version('10.0.17763.348', '<')
 
         - name: "Deploy EFLOW VM"
           include_tasks: deploy_eflow_vm.yml
