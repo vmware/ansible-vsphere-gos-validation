@@ -27,6 +27,15 @@
         - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
           vars:
+            skip_msg: >-
+              VBS requires Windows OS version 10.0 or later.
+              Current version is {{ win_os_version_build | default('') }}.
+            skip_reason: "Not Supported"
+          when: guest_os_ansible_distribution_major_ver | int < 10
+
+        - name: "Skip test case"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
             skip_msg: "Skip test case due to VM is not 64 bit: {{ guest_os_ansible_architecture | default('NA') }}"
             skip_reason: "Not Applicable"
           when: guest_os_ansible_architecture == "32-bit"
@@ -53,13 +62,29 @@
         - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
           vars:
-            skip_msg: >- 
-              Skip test case due to the supported minimum OS version build on AMD server is 17763. The current OS version
-              build is {{ guest_os_build_num }}. Please refer to https://knowledge.broadcom.com/external/article?articleId=313547.
+            skip_msg: >-
+              Skip test case because VBS support on an AMD ESXi host starts with
+              Windows 10 v1809 and Windows Server 2019 (build 17763 with updates).
+              The guest OS is running build {{ guest_os_build_num }}.
+            skip_reason: "Not Supported"
+          when:
+            - esxi_cpu_vendor == "amd"
+            - guest_os_ansible_distribution_major_ver | int == 10
+            - guest_os_build_num | int < 17763
+
+        - name: "Skip test case"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: >-
+              Skip test case due to enabling vIOMMU on an AMD ESXi host requires Windows build 10.0.17763.1935 or later.
+              The guest OS is running build {{ win_os_version_build }}, please install the latest Windows Updates in guest OS.
+              See Broadcom KB articles https://knowledge.broadcom.com/external/article?articleId=313547 and
+              https://knowledge.broadcom.com/external/article?articleId=313862.
             skip_reason: "Not Applicable"
           when:
             - esxi_cpu_vendor == "amd"
-            - guest_os_build_num | int < 17763
+            - guest_os_build_num | int == 17763
+            - win_os_version_build is version('10.0.17763.1935', '<')
 
         - name: "VBS enable test"
           include_tasks: vbs_enable_test.yml
