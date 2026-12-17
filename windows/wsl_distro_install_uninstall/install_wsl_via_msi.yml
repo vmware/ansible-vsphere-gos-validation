@@ -1,22 +1,27 @@
 # Copyright 2026 VMware, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 ---
-- name: "Enable Windows optional features in guest OS"
+# Below build 22000 (Windows 11 21H2), the WSL MSI service requires the inbox WSL driver
+# to open a session. Windows 10 and Windows Server 2022 both fall below this cutoff.
+# https://github.com/microsoft/WSL/blob/3.0.5/src/windows/service/exe/LxssUserSessionFactory.cpp#L198-L201
+# https://github.com/microsoft/WSL/blob/3.0.5/src/windows/common/helpers.hpp#L66-L79
+- name: "Enable required Windows optional features in guest OS"
   include_tasks: ../utils/win_enable_optional_features.yml
   vars:
-    win_optional_features:
-      - Microsoft-Windows-Subsystem-Linux
-      - VirtualMachinePlatform
-
-- name: "Check optional feature 'Microsoft-Windows-Subsystem-Linux' state"
-  include_tasks: ../utils/win_check_optional_feature.yml
-  vars:
-    win_optional_feature: "Microsoft-Windows-Subsystem-Linux"
+    win_optional_features: >-
+      {{ ['VirtualMachinePlatform'] +
+         ((guest_os_build_num | int < 22000) | ternary(['Microsoft-Windows-Subsystem-Linux'], [])) }}
 
 - name: "Check optional feature 'VirtualMachinePlatform' state"
   include_tasks: ../utils/win_check_optional_feature.yml
   vars:
     win_optional_feature: "VirtualMachinePlatform"
+
+- name: "Check optional feature 'Microsoft-Windows-Subsystem-Linux' state"
+  include_tasks: ../utils/win_check_optional_feature.yml
+  vars:
+    win_optional_feature: "Microsoft-Windows-Subsystem-Linux"
+  when: guest_os_build_num | int < 22000
 
 # For internal testing only
 - name: "Run SkTool in guest OS"
@@ -60,9 +65,6 @@
   when: win_check_file_exist_result
 
 - name: "Get installed WSL version info"
-  include_tasks: ../utils/win_execute_cmd.yml
+  include_tasks: execute_wsl_command.yml
   vars:
-    win_powershell_cmd: >-
-      $result = wsl.exe --version;
-      $clean_result = $result -replace '\u0000','';
-      Write-host $clean_result
+    wsl_command: "wsl.exe --version"
