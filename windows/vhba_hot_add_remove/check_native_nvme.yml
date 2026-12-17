@@ -1,0 +1,18 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+- name: "Find Native NVMe disks in Windows guest OS"
+  include_tasks: ../utils/win_execute_cmd.yml
+  vars:
+    win_powershell_cmd: "pnputil.exe /enum-devices /class NVMeDisk"
+
+- name: "Set fact for Native NVMe usage in Windows guest OS"
+  ansible.builtin.set_fact:
+    win_native_nvme_disk: >-
+      {{ win_powershell_cmd_output.stdout_lines |
+         select('search', native_nvme_class_pattern) | list | length > 0 }}
+  vars:
+    native_nvme_class_pattern: '(?i):\s*NvmeDisk\s*$'
+
+- name: "Print Native NVMe status in Windows guest OS"
+  ansible.builtin.debug: var=win_native_nvme_disk

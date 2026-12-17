@@ -1,0 +1,34 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+- name: "Resolve the NVMe test disk from drive {{ drive_letter_new }}"
+  include_tasks: ../utils/win_execute_cmd.yml
+  vars:
+    win_powershell_cmd: |
+      $ErrorActionPreference = 'Stop'
+      $disk = Get-Partition -DriveLetter '{{ drive_letter_new }}' | Get-Disk
+      if ($disk.BusType -ne 'NVMe' -or $disk.IsBoot -or $disk.IsSystem) {
+          throw 'The test volume must be on a non-boot, non-system NVMe disk.'
+      }
+      $volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='{{ drive_letter_new }}:'"
+      if (-not $volume.VolumeSerialNumber) {
+          throw 'Could not read the volume serial number for drive {{ drive_letter_new }}:'
+      }
+      @{ number = $disk.Number; volume_serial = $volume.VolumeSerialNumber } | ConvertTo-Json -Compress
+
+- name: "Save the current NVMe test disk number and volume serial"
+  vars:
+    resolved_nvme_test_disk: "{{ win_powershell_cmd_output.stdout | from_json }}"
+  ansible.builtin.set_fact:
+    native_nvme_test_disk: "{{ resolved_nvme_test_disk }}"
+    native_nvme_test_disk_number: "{{ resolved_nvme_test_disk.number }}"
+
+- name: "Display the Native NVMe test disk info"
+  ansible.builtin.debug: var=native_nvme_test_disk
+
+- name: "Verify the drive letter still identifies the original test volume"
+  ansible.builtin.assert:
+    that:
+      - native_nvme_test_disk.volume_serial == native_nvme_original_volume_serial
+    fail_msg: "Drive {{ drive_letter_new }}: no longer identifies the original NVMe test volume."
+  when: native_nvme_original_volume_serial | length > 0
