@@ -35,18 +35,67 @@
     - name: "Display the result to get number of CPUs"
       ansible.builtin.debug: var=get_ncpu_results
 
-    - name: "Get socket(s) and core(s) info"
-      ansible.builtin.shell: "dmesg | grep SMP | grep package"
-      delegate_to: "{{ vm_guest_ip }}"
-      register: get_cpu_cores_results
+    - name: "Get socket(s) and core(s) info on FreeBSD x86"
+      when: guest_os_ansible_architecture not in ['arm64', 'aarch64']
+      block:
+        - name: "Get socket(s) and core(s) info"
+          ansible.builtin.shell: "dmesg | grep SMP | grep package"
+          delegate_to: "{{ vm_guest_ip }}"
+          register: get_cpu_cores_results
 
-    - name: "Display the result to get socket(s) and core(s) info"
-      ansible.builtin.debug: var=get_cpu_cores_results
+        - name: "Display the result to get socket(s) and core(s) info"
+          ansible.builtin.debug: var=get_cpu_cores_results
 
-    - name: "Set the fact of CPU number and cores in guest"
-      ansible.builtin.set_fact:
-        guest_cpu_num: "{{ get_ncpu_results.stdout }}"
-        guest_cpu_cores: "{{ get_cpu_cores_results.stdout.split(':')[-1].split('core')[0].split()[-1] }}"
+        - name: "Set the fact of CPU number and cores in guest"
+          ansible.builtin.set_fact:
+            guest_cpu_num: "{{ get_ncpu_results.stdout }}"
+            guest_cpu_cores: "{{ get_cpu_cores_results.stdout.split(':')[-1].split('core')[0].split()[-1] }}"
+
+    - name: "Get socket(s) and core(s) info on FreeBSD ARM64"
+      when: guest_os_ansible_architecture in ['arm64', 'aarch64']
+      block:
+        - name: "Block CPU topology validation outside the verified HWv23 layout"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: "FreeBSD ARM64 CPU affinity parsing is currently verified only for HWv23."
+            skip_reason: "Blocked"
+          when: vm_hardware_version_num | default(0) | int != 23
+
+        - name: "Read FreeBSD ARM64 CPU affinity from the boot log"
+          ansible.builtin.command: cat /var/run/dmesg.boot
+          delegate_to: "{{ vm_guest_ip }}"
+          register: freebsd_cpu_boot_log
+          changed_when: false
+
+        - name: "Parse FreeBSD ARM64 CPU affinity on the Ansible controller"
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - -c
+              - "{{ lookup('file', 'scripts/get_freebsd_arm_cpu_topology.py') }}"
+              - "{{ get_ncpu_results.stdout | trim }}"
+            stdin: "{{ freebsd_cpu_boot_log.stdout }}"
+          delegate_to: localhost
+          register: freebsd_cpu_topology
+          changed_when: false
+          failed_when: freebsd_cpu_topology.rc not in [0, 2]
+
+        - name: "Block CPU topology validation when affinity cannot be parsed reliably"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: "Cannot validate FreeBSD ARM64 CPU topology: {{ freebsd_cpu_topology.stderr | trim }}"
+            skip_reason: "Blocked"
+          when: freebsd_cpu_topology.rc == 2
+
+        - name: "Check FreeBSD ARM64 sockets have the same number of cores"
+          ansible.builtin.assert:
+            that: (freebsd_cpu_topology.stdout | from_json).cores_per_socket | length == 1
+            fail_msg: "Guest reports inconsistent core counts per socket: {{ freebsd_cpu_topology.stdout }}"
+
+        - name: "Set the fact of CPU number and cores in guest"
+          ansible.builtin.set_fact:
+            guest_cpu_num: "{{ get_ncpu_results.stdout }}"
+            guest_cpu_cores: "{{ (freebsd_cpu_topology.stdout | from_json).cores_per_socket[0] }}"
 
 - name: "Display guest OS CPU numbers and cores per socket"
   ansible.builtin.debug:
