@@ -4,22 +4,13 @@
 # Description:
 #   This test case verifies WSL 2 and Linux distribution installation,
 # execution, and distribution unregistration in Windows guest OS.
-# Notes:
-# 1. WSL 2 Support Status:
+# WSL 2 Support Status:
 #   Windows Client: WSL 2 is available in Windows 11 or Windows 10 version 1903
 # or later. Windows 10 versions 1903 and 1909 require x64 builds 18362.1049
 # and 18363.1049 or later, respectively. ARM64 requires Windows 10 version 2004,
-# Build 19041 or later.
-# https://learn.microsoft.com/en-us/windows/wsl/install-manual
+# Build 19041 or later. https://learn.microsoft.com/en-us/windows/wsl/install-manual
 #   Windows Server: Windows Server 2022 (Build 20348) and Windows Server 2025
-# (Build 26100) support WSL 2.
-# https://learn.microsoft.com/en-us/windows/wsl/install-on-server
-# 2. Test Case Support Status:
-#   Windows Client: This test requires Windows 10 version 2004, Build 19041 or later,
-# or Windows 11 for the automated installation commands.
-# https://learn.microsoft.com/en-us/windows/wsl/install
-#   Windows Server: This test targets Windows Server 2022 and Windows Server 2025,
-# Windows Server SAC/AC releases are excluded.
+# (Build 26100) support WSL 2. https://learn.microsoft.com/en-us/windows/wsl/install-on-server
 #
 - name: wsl_distro_install_uninstall
   hosts: localhost
@@ -41,58 +32,114 @@
           vars:
             create_test_case_folder: true
 
-        - name: "Skip WSL 2 test on unsupported Windows client guests"
+        - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
           vars:
             skip_msg: >-
-              WSL 2 test is not supported by {{ guest_os_ansible_distribution }}
-              ({{ guest_os_ansible_architecture }}, build {{ guest_os_build_num }}).
-              This test requires 64-bit Windows 10 build 19041 or later, or Windows 11.
+              WSL 2 support requires 64-bit Windows client with major version 10 or later.
+              The guest OS is running {{ guest_os_ansible_distribution }} ({{ guest_os_ansible_architecture }}).
             skip_reason: "Not Supported"
           when:
             - guest_os_product_type == 'client'
-            - >-
-              (guest_os_ansible_distribution_major_ver | int < 10) or
-              (guest_os_ansible_architecture == '32-bit') or
-              (guest_os_build_num | int < 19041)
+            - (guest_os_ansible_distribution_major_ver | int < 10) or (guest_os_ansible_architecture == '32-bit')
 
-        - name: "Skip WSL 2 test on unsupported Windows server guests"
+        - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
           vars:
             skip_msg: >-
-              WSL 2 test is not supported by {{ guest_os_ansible_distribution }}
-              ({{ guest_os_ansible_architecture }}, build {{ guest_os_build_num }}).
-              This test requires 64-bit Windows Server 2022 build 20348 or later.
+              WSL 2 support on Windows clients starts with Windows 10 build 18362.1049 on x64.
+              The guest OS is running {{ win_os_version_build }}.
+            skip_reason: "Not Supported"
+          when:
+            - guest_os_product_type == 'client'
+            - guest_os_build_num | int < 18362
+
+        - name: "Skip test case"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: >-
+              WSL 2 support requires x64 and at least build 18362.1049 on Windows 10 version 1903
+              or build 18363.1049 on version 1909.
+              The guest OS is running {{ win_os_version_build }} ({{ guest_os_ansible_architecture2 }}).
+            skip_reason: "Not Supported"
+          when:
+            - guest_os_product_type == 'client'
+            - guest_os_build_num | int in [18362, 18363]
+            - >-
+              (guest_os_build_num | int == 18362 and win_os_version_build is version('10.0.18362.1049', '<')) or
+              (guest_os_build_num | int == 18363 and win_os_version_build is version('10.0.18363.1049', '<'))
+
+        # The automated install paths require build 19041 or later on Windows clients.
+        # https://learn.microsoft.com/en-us/windows/wsl/install#prerequisites
+        - name: "Skip test case"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: >-
+              This test requires Windows client build 19041 or later for automated WSL installation.
+              The guest OS is running {{ win_os_version_build }}.
+              Will evaluate the manual installation steps in https://learn.microsoft.com/en-us/windows/wsl/install-manual.
+            skip_reason: "Not Supported"
+          when:
+            - guest_os_product_type == 'client'
+            - guest_os_build_num | int < 19041
+
+        - name: "Skip test case"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: >-
+              WSL 2 support requires Windows Server 2022 (build 20348.768 (KB5014678)) or later versions.
+              The guest OS is running {{ guest_os_ansible_distribution }}.
             skip_reason: "Not Supported"
           when:
             - guest_os_product_type == 'server'
             - guest_os_build_num | int < 20348
 
+        # This test uses the June 2022 cumulative update (KB5014678, build 20348.768)
+        # as the minimum because it made WSL 2 broadly available on Windows Server 2022.
+        # https://devblogs.microsoft.com/commandline/wsl-2-distros-are-now-supported-on-windows-server/
         - name: "Skip test case"
           include_tasks: ../../common/skip_test_case.yml
           vars:
-            skip_msg: "There is known issue of WSL installation in Windows Server Core, please refer to this issue https://github.com/microsoft/WSL/issues/10008, will add Windows Server Core support after this issue is resolved."
+            skip_msg: >-
+              WSL 2 support requires Windows Server 2022 build 20348.768 (KB5014678) or later builds.
+              The guest OS is running {{ win_os_version_build }}, please install the latest Windows Updates.
+            skip_reason: "Not Applicable"
+          when:
+            - guest_os_product_type == 'server'
+            - guest_os_build_num | int == 20348
+            - win_os_version_build is version('10.0.20348.768', '<')
+
+        - name: "Skip test case"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: >-
+              Skipping Windows Server Core due to a known WSL installation issue.
+              We will reevaluate support for Windows Server Core.
+              See https://github.com/microsoft/WSL/issues/10008 for details.
             skip_reason: "Not Supported"
           when:
             - guest_os_installation_type == "Server Core"
 
-        # Install the latest version of WSL downloaded from github by default.
-        # Change 'wsl_install_source' to 'cmd' to install WSL by executing
-        # 'wsl.exe' command in guest OS directly.
-        - name: "Set fact of the WSL install source"
+        # Honor an explicit 'cmd' or 'github' source set.
+        # Default to 'github' on Windows Server and Windows client starting with build 19041.
+        - name: "Select the WSL install source"
           ansible.builtin.set_fact:
-            wsl_install_source: "github"
+            wsl_effective_install_source: >-
+              {{ wsl_install_source if (wsl_install_source | default('')) in ['cmd', 'github']
+                 else ((guest_os_product_type == 'server' or
+                        (guest_os_product_type == 'client' and guest_os_build_num | int >= 19041))
+                       | ternary('github', 'cmd')) }}
 
         - name: "Prepare WSL testing"
           include_tasks: wsl_test_prepare.yml
 
         - name: "Install WSL via 'wsl.exe' tool"
           include_tasks: install_wsl_via_cmd.yml
-          when: wsl_install_source == "cmd"
+          when: wsl_effective_install_source == "cmd"
 
         - name: "Install WSL via downloaded MSI from github"
           include_tasks: install_wsl_via_msi.yml
-          when: wsl_install_source == "github"
+          when: wsl_effective_install_source == "github"
 
         - name: "Check default WSL version 2"
           include_tasks: check_wsl_version.yml
