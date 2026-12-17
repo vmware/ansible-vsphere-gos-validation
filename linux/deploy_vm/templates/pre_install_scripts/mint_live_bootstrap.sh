@@ -9,6 +9,10 @@ case " $(cat /proc/cmdline) " in
 esac
 
 mkdir -p /etc/systemd/system/multi-user.target.wants
+# Reserve the installation serial console; getty may hang up open TTY handles.
+ln -sf /dev/null /etc/systemd/system/serial-getty@ttyS0.service
+touch /var/log/gosv-autoinstall.log
+chmod 0600 /var/log/gosv-autoinstall.log
 cat > /etc/systemd/system/gosv-autoinstall.service <<'EOF'
 [Unit]
 Description=GOSV Linux Mint unattended installation
@@ -18,11 +22,11 @@ ConditionKernelCommandLine=gosv.autoinstall=1
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -OO -u /cdrom/gosv/live-installer.py
+ExecStart=/bin/bash -o pipefail -c '/usr/bin/python3 -OO -u /cdrom/gosv/live-installer.py 2>&1 | /usr/bin/tee -a /var/log/gosv-autoinstall.log'
 TimeoutStartSec=infinity
-StandardOutput=tty
+StandardOutput=journal+console
 StandardError=inherit
-TTYPath=/dev/ttyS0
+SyslogIdentifier=gosv-autoinstall
 EOF
 ln -sf /etc/systemd/system/gosv-autoinstall.service \
     /etc/systemd/system/multi-user.target.wants/gosv-autoinstall.service

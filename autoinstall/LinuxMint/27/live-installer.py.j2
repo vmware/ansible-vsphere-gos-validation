@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 from types import SimpleNamespace
 
 
@@ -69,7 +70,7 @@ def main():
         raise RuntimeError("Linux Mint live installation medium is missing")
     print({{ autoinstall_start_msg | to_json }}, flush=True)
     for _ in range(120):
-        addresses = json.loads(run("ip", "-j", "-4", "addr", "show", "scope", "global", capture_output=True).stdout)
+        addresses = json.loads(run("ip", "-j", "-4", "addr", "show", "scope", "global", capture_output=True, timeout=15).stdout)
         ipv4 = [addr["local"] for interface in addresses for addr in interface.get("addr_info", [])]
         if ipv4:
             print({{ autoinstall_ipv4_msg | to_json }} + ipv4[0], flush=True)
@@ -79,7 +80,8 @@ def main():
         raise RuntimeError("No DHCP IPv4 address obtained in the live environment")
 
     disk = "/dev/{{ boot_disk_name }}"
-    devices = json.loads(run("lsblk", "--json", "--output", "PATH,TYPE,RO,MOUNTPOINTS", disk, capture_output=True).stdout)["blockdevices"]
+    print(f"Checking installation disk {disk}", flush=True)
+    devices = json.loads(run("lsblk", "--json", "--output", "PATH,TYPE,RO,MOUNTPOINTS", disk, capture_output=True, timeout=30).stdout)["blockdevices"]
     if len(devices) != 1 or devices[0]["type"] != "disk" or devices[0]["ro"]:
         raise RuntimeError(f"Expected a writable installation disk at {disk}")
 
@@ -89,6 +91,7 @@ def main():
     if has_mount(devices[0]):
         raise RuntimeError(f"Refusing to partition mounted disk {disk}")
 
+    print("Loading Live Installer backend", flush=True)
     sys.path.insert(0, "/usr/lib/live-installer")
     from installer import InstallerEngine, Setup
     import partitioning
@@ -138,16 +141,20 @@ def main():
 
     engine.set_progress_hook(progress)
     engine.set_error_hook(critical_error)
+    print("Starting Live Installer disk installation", flush=True)
     engine.start_installation()
     if not os.path.ismount("/target"):
         raise RuntimeError("Live Installer did not mount the installed root filesystem")
+    print("Configuring accounts, SSH, VMware Tools and desktop login", flush=True)
     configure_target(setup)
+    print("Finishing Live Installer configuration and bootloader setup", flush=True)
     engine.finish_installation()
     if not completed:
         raise RuntimeError("Live Installer did not report completion")
 
     # finish_installation() unmounts /target. Verify the generated boot config
     # from the installed disk before announcing success to the controller.
+    print("Verifying installed kernel and EFI bootloader", flush=True)
     run("mount", "-o", "ro", engine.auto_root_partition, "/target")
     try:
         grub = Path("/target/boot/grub/grub.cfg").read_text()
@@ -173,5 +180,10 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        print(f"Autoinstall failed: {error}", file=sys.stderr, flush=True)
+        print(f"Autoinstall failed: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+        # Rendered source lines contain credential hashes; log stack locations only.
+        for frame in traceback.extract_tb(error.__traceback__):
+            print(f"  at {frame.filename}:{frame.lineno} in {frame.name}", file=sys.stderr, flush=True)
+        if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+            print(error.stderr, file=sys.stderr, flush=True)
         sys.exit(1)
