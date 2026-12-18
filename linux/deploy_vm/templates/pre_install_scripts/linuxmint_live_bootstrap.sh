@@ -1,6 +1,7 @@
 #!/bin/sh
 # Copyright 2026 VMware, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
+# This project's bootstrap creates a live-only service before starting systemd.
 # Invoked as PID 1 by initramfs after Casper has mounted the live root and CDROM.
 set -eu
 case " $(cat /proc/cmdline) " in
@@ -10,6 +11,7 @@ esac
 
 mkdir -p /etc/systemd/system/multi-user.target.wants
 # Reserve the installation serial console; getty may hang up open TTY handles.
+# ttyS0 matches the console= argument in the rebuilt ISO's GRUB entry.
 ln -sf /dev/null /etc/systemd/system/serial-getty@ttyS0.service
 touch /var/log/gosv-autoinstall.log
 chmod 0600 /var/log/gosv-autoinstall.log

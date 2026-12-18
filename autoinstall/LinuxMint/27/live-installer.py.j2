@@ -1,7 +1,16 @@
 #!/usr/bin/python3
 # Copyright 2026 VMware, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
-"""Drive Mint 27's ISO-provided Live Installer backend in a new validation VM."""
+"""Drive Linux Mint's ISO-provided Live Installer backend in a new validation VM.
+
+Official references:
+    Installation guide: https://linuxmint-installation-guide.readthedocs.io/en/latest/install.html
+    Installer backend: https://github.com/linuxmint/live-installer/blob/master/usr/lib/live-installer/installer.py
+    Partitioning backend: https://github.com/linuxmint/live-installer/blob/master/usr/lib/live-installer/partitioning.py
+
+This project's unattended wrapper uses internal backend interfaces; verify
+compatibility with the Live Installer version shipped on each target ISO.
+"""
 import json
 import os
 from pathlib import Path
@@ -18,6 +27,7 @@ def run(*args, **kwargs):
 
 
 def configure_accounts(setup):
+    # /target is the installed-system mount point used by the Live Installer backend.
     # Keep password hashes out of command arguments and the serial log.
     run("chroot", "/target", "adduser", "--disabled-password", "--gecos", setup.real_name, setup.username)
     run("chroot", "/target", "usermod", "-aG", "sudo,adm", setup.username)
@@ -55,6 +65,7 @@ def configure_target(setup):
     run("chroot", "/target", "/usr/sbin/sshd", "-t")
     run("chroot", "/target", "systemctl", "enable", "ssh", "open-vm-tools")
 
+    # Cinnamon uses LightDM; enable desktop login in the installed system only.
     lightdm_config = Path("/target/etc/lightdm/lightdm.conf.d/90-gosv.conf")
     lightdm_config.parent.mkdir(parents=True, exist_ok=True)
     lightdm_config.write_text(f"[Seat:*]\nautologin-user={setup.username}\nautologin-user-timeout=0\n")
@@ -100,6 +111,7 @@ def main():
     setup.is_mint = True
     setup.oem_mode = False
     setup.oem_config = False
+    # Match the English locale, US keyboard and Eastern timezone of desktop templates.
     setup.language = "en_US"
     setup.timezone = "US/Eastern"
     setup.keyboard_model = "pc105"

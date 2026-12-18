@@ -1,7 +1,7 @@
 # Copyright 2026 VMware, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 ---
-# Mint 27 uses Live Installer, not Ubiquity or Subiquity.
+# Rebuild Casper-based Linux Mint ISOs that use Live Installer.
 - name: "Check supported Linux Mint installation firmware"
   ansible.builtin.assert:
     that:
@@ -21,6 +21,8 @@
     src: "{{ src_iso_dir_path }}/grub.cfg"
   register: mint_grub_config
 
+# Read paths and live-media options (including ISO identification) from GRUB
+# instead of assuming a fixed kernel or initrd filename.
 - name: "Find the live kernel and initrd paths in the source ISO boot configuration"
   ansible.builtin.set_fact:
     mint_kernel_paths: "{{ mint_grub_config.content | b64decode | regex_findall('/casper/vmlinuz[^\\s]*') }}"
@@ -39,6 +41,7 @@
 
 # Casper mounts /cdrom before invoking init. The bootstrap installs a live-only
 # systemd service and then execs the real init; no squashfs/initrd rebuild is needed.
+# /cdrom/gosv paths match the ISO helper; ttyS0 is the VM's installation serial port.
 - name: "Add the Linux Mint automatic installation boot entry"
   ansible.builtin.blockinfile:
     path: "{{ src_iso_dir_path }}/grub.cfg"

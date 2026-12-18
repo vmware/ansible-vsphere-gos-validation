@@ -11,6 +11,9 @@ import pycdlib
 def rebuild(source, destination, grub, checksums, installer, bootstrap):
     if Path(source).resolve() == Path(destination).resolve():
         raise ValueError("Source and destination ISO paths must differ")
+    # /gosv paths are shared with the GRUB boot entry and live bootstrap.
+    # Modes include regular-file type bits; restrict the credential-bearing installer
+    # and make the bootstrap executable because initramfs invokes it directly.
     files = (
         (grub, "/boot/grub/grub.cfg", 0o100644),
         (checksums, "/md5sum.txt", 0o100644),
