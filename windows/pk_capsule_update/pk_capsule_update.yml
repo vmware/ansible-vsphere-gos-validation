@@ -30,21 +30,23 @@
           vars:
             pk_test_with_vbs: false
 
-        - name: "Revert to base snapshot"
-          include_tasks: ../../common/vm_revert_snapshot.yml
-          vars:
-            snapshot_name: "{{ base_snapshot_name }}"
-
         - name: "Test PK capsule update with VBS enabled"
-          include_tasks: run_pk_capsule_update.yml
-          vars:
-            pk_test_with_vbs: true
           when: >-
             not (
               (esxi_cpu_vendor == "amd" and
                (guest_os_build_num | int < 17763 or vm_hardware_version_num | int < 19)) or
               (esxi_cpu_vendor == "intel" and vm_hardware_version_num | int < 14)
             )
+          block:
+            - name: "Revert to base snapshot"
+              include_tasks: ../../common/vm_revert_snapshot.yml
+              vars:
+                snapshot_name: "{{ base_snapshot_name }}"
+
+            - name: "Run PK capsule update with VBS enabled"
+              include_tasks: run_pk_capsule_update.yml
+              vars:
+                pk_test_with_vbs: true
       rescue:
         - name: "Test case failure"
           include_tasks: ../../common/test_rescue.yml
