@@ -30,13 +30,19 @@
           vars:
             pk_test_with_vbs: false
 
+        - name: "Determine whether VBS is supported"
+          ansible.builtin.set_fact:
+            vbs_supported: >-
+              {{
+                (esxi_cpu_vendor == "intel" and vm_hardware_version_num | int >= 14) or
+                (esxi_cpu_vendor == "amd" and
+                 vm_hardware_version_num | int >= 19 and
+                 win_os_version_build | default('', true) | length > 0 and
+                 win_os_version_build is version('10.0.17763.1852', '>='))
+              }}
+
         - name: "Test PK capsule update with VBS enabled"
-          when: >-
-            not (
-              (esxi_cpu_vendor == "amd" and
-               (guest_os_build_num | int < 17763 or vm_hardware_version_num | int < 19)) or
-              (esxi_cpu_vendor == "intel" and vm_hardware_version_num | int < 14)
-            )
+          when: vbs_supported
           block:
             - name: "Revert to base snapshot"
               include_tasks: ../../common/vm_revert_snapshot.yml
