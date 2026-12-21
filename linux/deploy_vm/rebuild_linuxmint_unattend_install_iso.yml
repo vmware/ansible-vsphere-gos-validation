@@ -31,6 +31,12 @@
       {{ mint_grub_config.content | b64decode |
          regex_findall('(?m)^\s*linux\s+/casper/vmlinuz\S*\s+([^\n]+)') }}
 
+- name: "Display Linux Mint live boot paths"
+  ansible.builtin.debug:
+    msg:
+      - "Kernel paths: {{ mint_kernel_paths }}"
+      - "Initrd paths: {{ mint_initrd_paths }}"
+
 - name: "Check Linux Mint live boot paths"
   ansible.builtin.assert:
     that:
@@ -59,6 +65,13 @@
     path: "{{ src_iso_dir_path }}/grub.cfg"
     checksum_algorithm: md5
   register: mint_grub_stat
+
+- name: "Check Linux Mint boot configuration checksum"
+  ansible.builtin.assert:
+    that:
+      - mint_grub_stat.stat.checksum is defined
+      - mint_grub_stat.stat.checksum | default('') | length > 0
+    fail_msg: "Failed to calculate the Linux Mint boot configuration checksum."
 
 - name: "Update Linux Mint boot configuration checksum"
   ansible.builtin.lineinfile:
