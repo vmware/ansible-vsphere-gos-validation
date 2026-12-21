@@ -16,6 +16,7 @@
 - For Ubuntu Server 20.04 or later unattend auto-install, please use file Ubuntu/Server/user-data.j2.
 - For Ubuntu Desktop 20.04 ~ 22.10 unattend auto-install, please use file Ubuntu/Desktop/Ubiquity/ubuntu.seed.
 - For Ubuntu Destkop 23.04 or later unattend auto-install, please use file Ubuntu/Desktop/Subiquity/user-data.j2.
+- For Linux Mint 27 Cinnamon or later unattend auto-install, please use file LinuxMint/27/live-installer.py.j2.
 - For Debian 10.1x, 11.x or later unattend auto-install, please use file Debian/10/preseed.cfg.
 - For UnionTech OS Server 20 1050a unattend auto-install, please use file UOS/Server/20/1050a/ks.cfg.
 - For UnionTech OS Server 20 1050e unattend auto-install, please use file UOS/Server/20/1050e/ks.cfg.

@@ -1,0 +1,94 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+# Rebuild Casper-based Linux Mint ISOs that use Live Installer.
+- name: "Check supported Linux Mint installation firmware"
+  ansible.builtin.assert:
+    that:
+      - firmware == 'efi'
+    fail_msg: "Linux Mint Live Installer automation currently supports EFI firmware only."
+
+- name: "Extract Linux Mint EFI boot configuration and checksums"
+  community.general.iso_extract:
+    image: "{{ src_iso_file_path }}"
+    dest: "{{ src_iso_dir_path }}"
+    files:
+      - boot/grub/grub.cfg
+      - md5sum.txt
+
+- name: "Read Linux Mint boot configuration"
+  ansible.builtin.slurp:
+    src: "{{ src_iso_dir_path }}/grub.cfg"
+  register: mint_grub_config
+
+# Read paths and live-media options (including ISO identification) from GRUB
+# instead of assuming a fixed kernel or initrd filename.
+- name: "Find the live kernel and initrd paths in the source ISO boot configuration"
+  ansible.builtin.set_fact:
+    mint_kernel_paths: "{{ mint_grub_config.content | b64decode | regex_findall('/casper/vmlinuz[^\\s]*') }}"
+    mint_initrd_paths: "{{ mint_grub_config.content | b64decode | regex_findall('/casper/initrd[^\\s]*') }}"
+    mint_live_options: >-
+      {{ mint_grub_config.content | b64decode |
+         regex_findall('(?m)^\s*linux\s+/casper/vmlinuz\S*\s+([^\n]+)') }}
+
+- name: "Display Linux Mint live boot paths"
+  ansible.builtin.debug:
+    msg:
+      - "Kernel paths: {{ mint_kernel_paths }}"
+      - "Initrd paths: {{ mint_initrd_paths }}"
+
+- name: "Check Linux Mint live boot paths"
+  ansible.builtin.assert:
+    that:
+      - mint_kernel_paths | length > 0
+      - mint_initrd_paths | length > 0
+      - mint_live_options | length > 0
+    fail_msg: "Cannot locate the Linux Mint live kernel and initrd in boot/grub/grub.cfg."
+
+# Casper mounts /cdrom before invoking init. The bootstrap installs a live-only
+# systemd service and then execs the real init; no squashfs/initrd rebuild is needed.
+# /cdrom/gosv paths match the ISO helper; ttyS0 is the VM's installation serial port.
+- name: "Add the Linux Mint automatic installation boot entry"
+  ansible.builtin.blockinfile:
+    path: "{{ src_iso_dir_path }}/grub.cfg"
+    marker: "# {mark} GOSV LINUX MINT AUTOINSTALL"
+    block: |
+      set default="gosv-autoinstall"
+      set timeout=5
+      menuentry "Automated Linux Mint installation" --id gosv-autoinstall {
+        linux {{ mint_kernel_paths[0] }} {{ mint_live_options[0] | regex_replace('(^|\s)(quiet|splash|--)(?=\s|$)', '') }} noprompt fsck.mode=skip init=/cdrom/gosv/bootstrap.sh systemd.unit=multi-user.target gosv.autoinstall=1 console=ttyS0,115200n8 ---
+        initrd {{ mint_initrd_paths[0] }}
+      }
+
+- name: "Calculate the updated boot configuration checksum"
+  ansible.builtin.stat:
+    path: "{{ src_iso_dir_path }}/grub.cfg"
+    checksum_algorithm: md5
+  register: mint_grub_stat
+
+- name: "Check Linux Mint boot configuration checksum"
+  ansible.builtin.assert:
+    that:
+      - mint_grub_stat.stat.checksum is defined
+      - mint_grub_stat.stat.checksum | default('') | length > 0
+    fail_msg: "Failed to calculate the Linux Mint boot configuration checksum."
+
+- name: "Update Linux Mint boot configuration checksum"
+  ansible.builtin.lineinfile:
+    path: "{{ src_iso_dir_path }}/md5sum.txt"
+    regexp: '^\S+\s+\*?(\./)?boot/grub/grub.cfg$'
+    line: "{{ mint_grub_stat.stat.checksum }}  ./boot/grub/grub.cfg"
+
+- name: "Rebuild Linux Mint ISO with Live Installer automation"
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ main_playbook_path }}/linux/deploy_vm/linuxmint/rebuild_linuxmint_iso.py"
+      - "{{ src_iso_file_path }}"
+      - "{{ rebuilt_unattend_iso_path }}"
+      - "{{ src_iso_dir_path }}/grub.cfg"
+      - "{{ src_iso_dir_path }}/md5sum.txt"
+      - "{{ new_unattend_install_conf }}"
+      - "{{ src_iso_dir_path }}/{{ pre_install_script_file }}"
+  register: mint_iso_rebuild
+  changed_when: mint_iso_rebuild.rc == 0
