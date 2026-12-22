@@ -1,8 +1,7 @@
 # Copyright 2026 VMware, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 ---
-# Internal task for win_shutdown_restart.yml. Perform one reboot and report
-# restart_guest_os, query_user_result and query_user_succeeded to the caller.
+# Restart Windows once and refresh the inventory after a successful reboot.
 - name: "Restart OS using win_reboot module"
   ansible.windows.win_reboot:
     connect_timeout: 10
@@ -37,22 +36,3 @@
 
     - name: "Get VM guest IP again after OS restart"
       include_tasks: win_update_inventory.yml
-
-    # Check user logon in console session
-    - name: "Query user in guest OS after OS restart"
-      ansible.windows.win_shell: "query user console"
-      register: query_user_result
-      ignore_errors: true
-      delegate_to: "{{ vm_guest_ip }}"
-      ignore_unreachable: true
-      retries: "{{ ((win_query_user_timeout | default(300) | int) / 5) | int }}"
-      delay: 5
-      until:
-        - query_user_result.stdout_lines is defined
-        - query_user_result.stdout_lines | length != 0
-
-    - name: "Record whether the console user query returned output"
-      ansible.builtin.set_fact:
-        query_user_succeeded: >-
-          {{ query_user_result.stdout_lines is defined
-             and query_user_result.stdout_lines | length != 0 }}

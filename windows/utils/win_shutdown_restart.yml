@@ -11,11 +11,11 @@
 #     Default value is 300 seconds.
 #   win_reboot_ignore_error: whether to ignore OS reboot task failure or not,
 #     Default value is false.
-#   win_query_user_ignore_error: enable AutoLogon on an initial console query
-#     failure and allow the test to continue. Default value is false.
-#   win_retry_autologon: if true, restart Windows once more after enabling
-#     AutoLogon. Requires win_query_user_ignore_error to be true.
+#   win_query_user_ignore_error: if true, continue when no console user is
+#     found. Skip AutoLogon recovery even if win_retry_autologon is true.
 #     Default value is false.
+#   win_retry_autologon: if no console user is found, enable AutoLogon,
+#     restart once more and require a console user. Default value is false.
 #
 - name: "Validate the requested Windows power state"
   ansible.builtin.assert:
@@ -46,35 +46,34 @@
 - name: "Restart Windows and verify console logon"
   when: set_win_power_state == "restart"
   block:
-    - name: "Restart guest OS and check console user"
-      include_tasks: win_restart_once.yml
+    - name: "Restart Windows"
+      include_tasks: win_restart.yml
 
-    # Save the initial decision because the second reboot updates the query result.
-    - name: "Check whether AutoLogon recovery is required"
-      ansible.builtin.set_fact:
-        win_autologon_recovery_required: >-
-          {{ not (restart_guest_os.failed | default(false))
-             and not (query_user_succeeded | bool) }}
+    - name: "Check for a console user after a successful restart"
+      include_tasks: win_query_user.yml
+      when: not (restart_guest_os.failed | default(false))
 
-    - name: "Recover AutoLogon after a failed console user query"
-      when:
-        - win_autologon_recovery_required | bool
-        - win_query_user_ignore_error | default(false) | bool
-      block:
-        - name: "Enable Windows AutoLogon"
-          include_tasks: win_enable_autologon.yml
-
-        - name: "Restart guest OS once more to apply AutoLogon"
-          include_tasks: win_restart_once.yml
-          when: win_retry_autologon | default(false) | bool
-
-    - name: "Check query user result"
-      ansible.builtin.assert:
-        that:
-          - query_user_succeeded | bool
-        fail_msg: "Could not verify a console user after restart: {{ query_user_result }}"
+    - name: "Require a console user unless the query failure is ignored"
       when:
         - not (restart_guest_os.failed | default(false))
-        - >-
-          not (win_query_user_ignore_error | default(false) | bool)
-          or (win_retry_autologon | default(false) | bool)
+        - not (win_query_user_ignore_error | default(false) | bool)
+      block:
+        - name: "Retry logon once if no console user was found"
+          when:
+            - not (query_user_succeeded | bool)
+            - win_retry_autologon | default(false) | bool
+          block:
+            - name: "Enable Windows AutoLogon"
+              include_tasks: win_enable_autologon.yml
+
+            - name: "Restart Windows to apply AutoLogon"
+              include_tasks: win_restart.yml
+
+            - name: "Check for a console user after the second restart"
+              include_tasks: win_query_user.yml
+
+        - name: "Verify that a console user is logged in"
+          ansible.builtin.assert:
+            that:
+              - query_user_succeeded | bool
+            fail_msg: "Could not verify a console user after restart: {{ query_user_result }}"
