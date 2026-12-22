@@ -1,0 +1,49 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+- name: "Get the initial PK status"
+  include_tasks: ../utils/win_execute_cmd.yml
+  vars:
+    win_powershell_cmd: >-
+      (Get-SecureBootUEFI -Name PK -Decoded).Subject -match 'Windows OEM Devices PK'
+
+- name: "Verify the Windows OEM Devices PK is absent before the update"
+  ansible.builtin.assert:
+    that:
+      - win_powershell_cmd_output.failed is defined
+      - not (win_powershell_cmd_output.failed | bool)
+      - win_powershell_cmd_output.stdout_lines is defined
+      - win_powershell_cmd_output.stdout_lines | length > 0
+      - win_powershell_cmd_output.stdout_lines[0].strip() == "False"
+    fail_msg: "The Windows OEM Devices PK was not absent before the update."
+
+- name: "Enable secure boot"
+  include_tasks: ../secureboot_enable_disable/change_secureboot_config.yml
+  vars:
+    change_secureboot: 'enable'
+  when:
+    - not (pk_test_with_vbs | bool)
+    - vm_secureboot_enabled is undefined or not (vm_secureboot_enabled | bool)
+
+- name: "Enable VBS"
+  include_tasks: ../vbs_enable_disable/vbs_enable_test.yml
+  when: pk_test_with_vbs
+
+- name: "Install the pkupdatefw driver"
+  include_tasks: install_pkupdatefw_driver.yml
+
+- name: "Get the PK status after installing the pkupdatefw driver"
+  include_tasks: ../utils/win_execute_cmd.yml
+  vars:
+    win_powershell_cmd: >-
+      (Get-SecureBootUEFI -Name PK -Decoded).Subject -match 'Windows OEM Devices PK'
+
+- name: "Verify the Windows OEM Devices PK is present after the update"
+  ansible.builtin.assert:
+    that:
+      - win_powershell_cmd_output.failed is defined
+      - not (win_powershell_cmd_output.failed | bool)
+      - win_powershell_cmd_output.stdout_lines is defined
+      - win_powershell_cmd_output.stdout_lines | length > 0
+      - win_powershell_cmd_output.stdout_lines[0].strip() == "True"
+    fail_msg: "The Windows OEM Devices PK was not present after installing the pkupdatefw driver."
