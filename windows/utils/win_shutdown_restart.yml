@@ -6,92 +6,65 @@
 #   set_win_power_state: specify the power operation, valid values
 #     are "shutdown" or "restart".
 #   win_reboot_timeout: maximum seconds to wait for machine to re-appear on the network.
-#     Default value is 600 seconds.
+#     Default value is 900 seconds.
 #   win_query_user_timeout: maximum seconds to wait for user logon.
 #     Default value is 300 seconds.
 #   win_reboot_ignore_error: whether to ignore OS reboot task failure or not,
 #     Default value is false.
-#   win_query_user_ignore_error: set to true to skip the user query assertion after reboot.
-#     Default value is false.
+#   win_query_user_ignore_error: enable AutoLogon on an initial console query
+#     failure and allow the test to continue. Default value is false.
+#   win_retry_autologon: with win_query_user_ignore_error enabled, restart
+#     once after recovery and require a console user. Default value is false.
 #
-- name: "Set fact of the expected power state"
-  ansible.builtin.set_fact:
-    expected_power_state: >-
-      {%- if set_win_power_state == "shutdown" -%}poweredOff
-      {%- elif set_win_power_state == "restart" -%}poweredOn
-      {%- endif -%}
-
-- name: "Shutdown guest OS using powershell command"
-  ansible.builtin.raw: 'stop-computer -Force'
-  delegate_to: "{{ vm_guest_ip }}"
+- name: "Shut down Windows and verify the power state"
   when: set_win_power_state == "shutdown"
-
-- name: "Restart OS using win_reboot module"
-  ansible.windows.win_reboot:
-    connect_timeout: 10
-    reboot_timeout: "{{ win_reboot_timeout | default(900) }}"
-  register: restart_guest_os
-  delegate_to: "{{ vm_guest_ip }}"
-  ignore_errors: "{{ win_reboot_ignore_error | default(false) }}"
-  when: set_win_power_state == "restart"
-
-- name: "Restart OS using win_reboot module failed"
-  ansible.builtin.debug:
-    msg:
-      - "Restart guest OS using win_reboot module failed."
-      - "Parameter 'win_reboot_ignore_error' is set to '{{ win_reboot_ignore_error | default(false) }}'."
-      - "Please handle this situation in the following task."
-  when:
-    - set_win_power_state == "restart"
-    - win_reboot_ignore_error | default(false)
-    - restart_guest_os.failed is defined
-    - restart_guest_os.failed
-
-- name: "Check VM power state"
-  when: not (set_win_power_state == "restart" and restart_guest_os.failed | default(false))
   block:
-    - name: "Wait 15 seconds to before checking power status"
+    - name: "Shutdown guest OS using powershell command"
+      ansible.builtin.raw: 'stop-computer -Force'
+      delegate_to: "{{ vm_guest_ip }}"
+
+    - name: "Wait 15 seconds before checking power status"
       ansible.builtin.pause:
         seconds: 15
 
-    - name: "Check VM power state '{{ expected_power_state }}'"
+    - name: "Check VM power state 'poweredOff'"
       include_tasks: ../../common/vm_wait_power_state.yml
       vars:
-        expected_power_status: "{{ expected_power_state }}"
+        expected_power_status: "poweredOff"
         wait_power_state_timeout: 600
 
-    - name: "Check OS restarted"
-      when: set_win_power_state == "restart"
+- name: "Restart Windows and verify console logon"
+  when: set_win_power_state == "restart"
+  block:
+    - name: "Restart guest OS and check console user"
+      include_tasks: win_restart_once.yml
+
+    # Save the initial decision because the second reboot updates the query result.
+    - name: "Check whether AutoLogon recovery is required"
+      ansible.builtin.set_fact:
+        win_autologon_recovery_required: >-
+          {{ not (restart_guest_os.failed | default(false))
+             and not (query_user_succeeded | bool) }}
+
+    - name: "Recover AutoLogon after a failed console user query"
+      when:
+        - win_autologon_recovery_required | bool
+        - win_query_user_ignore_error | default(false) | bool
       block:
-        - name: "Get VM guest IP again after OS restart"
-          include_tasks: win_update_inventory.yml
-
-        # Check user logon in console session
-        - name: "Query user in guest OS after OS restart"
-          ansible.windows.win_shell: "query user console"
-          register: query_user_result
-          ignore_errors: true
-          delegate_to: "{{ vm_guest_ip }}"
-          ignore_unreachable: true
-          retries: "{{ ((win_query_user_timeout | default(300) | int) / 5) | int }}"
-          delay: 5
-          until:
-            - query_user_result.stdout_lines is defined
-            - query_user_result.stdout_lines | length != 0
-
-        - name: "Record whether the console user query returned output"
-          ansible.builtin.set_fact:
-            query_user_succeeded: >-
-              {{ query_user_result.stdout_lines is defined
-                 and query_user_result.stdout_lines | length != 0 }}
-
-        - name: "Check query user result"
-          when: not (win_query_user_ignore_error | default(false) | bool)
-          ansible.builtin.assert:
-            that:
-              - query_user_succeeded
-            fail_msg: "Not get logon user in console session after {{ win_query_user_timeout | default(300) }} seconds: {{ query_user_result }}"
-
-        - name: "Enable AutoLogon if the console user query failed after restart"
+        - name: "Enable Windows AutoLogon"
           include_tasks: win_enable_autologon.yml
-          when: not (query_user_succeeded | bool)
+
+        - name: "Restart guest OS once more to apply AutoLogon"
+          include_tasks: win_restart_once.yml
+          when: win_retry_autologon | default(false) | bool
+
+    - name: "Check query user result"
+      ansible.builtin.assert:
+        that:
+          - query_user_succeeded | bool
+        fail_msg: "Could not verify a console user after restart: {{ query_user_result }}"
+      when:
+        - not (restart_guest_os.failed | default(false))
+        - >-
+          not (win_query_user_ignore_error | default(false) | bool)
+          or (win_retry_autologon | default(false) | bool)

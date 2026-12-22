@@ -1,0 +1,58 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+# Internal task for win_shutdown_restart.yml. Perform one reboot and report
+# restart_guest_os, query_user_result and query_user_succeeded to the caller.
+- name: "Restart OS using win_reboot module"
+  ansible.windows.win_reboot:
+    connect_timeout: 10
+    reboot_timeout: "{{ win_reboot_timeout | default(900) }}"
+  register: restart_guest_os
+  delegate_to: "{{ vm_guest_ip }}"
+  ignore_errors: "{{ win_reboot_ignore_error | default(false) }}"
+
+- name: "Restart OS using win_reboot module failed"
+  ansible.builtin.debug:
+    msg:
+      - "Restart guest OS using win_reboot module failed."
+      - "Parameter 'win_reboot_ignore_error' is set to '{{ win_reboot_ignore_error | default(false) }}'."
+      - "Please handle this situation in the following task."
+  when:
+    - win_reboot_ignore_error | default(false)
+    - restart_guest_os.failed is defined
+    - restart_guest_os.failed
+
+- name: "Check guest state after a successful reboot"
+  when: not (restart_guest_os.failed | default(false))
+  block:
+    - name: "Wait 15 seconds before checking power status"
+      ansible.builtin.pause:
+        seconds: 15
+
+    - name: "Check VM power state 'poweredOn'"
+      include_tasks: ../../common/vm_wait_power_state.yml
+      vars:
+        expected_power_status: "poweredOn"
+        wait_power_state_timeout: 600
+
+    - name: "Get VM guest IP again after OS restart"
+      include_tasks: win_update_inventory.yml
+
+    # Check user logon in console session
+    - name: "Query user in guest OS after OS restart"
+      ansible.windows.win_shell: "query user console"
+      register: query_user_result
+      ignore_errors: true
+      delegate_to: "{{ vm_guest_ip }}"
+      ignore_unreachable: true
+      retries: "{{ ((win_query_user_timeout | default(300) | int) / 5) | int }}"
+      delay: 5
+      until:
+        - query_user_result.stdout_lines is defined
+        - query_user_result.stdout_lines | length != 0
+
+    - name: "Record whether the console user query returned output"
+      ansible.builtin.set_fact:
+        query_user_succeeded: >-
+          {{ query_user_result.stdout_lines is defined
+             and query_user_result.stdout_lines | length != 0 }}
