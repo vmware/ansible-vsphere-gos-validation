@@ -13,9 +13,19 @@
 #     Default value is false.
 #   win_query_user_ignore_error: enable AutoLogon on an initial console query
 #     failure and allow the test to continue. Default value is false.
-#   win_retry_autologon: with win_query_user_ignore_error enabled, restart
-#     once after recovery and require a console user. Default value is false.
+#   win_retry_autologon: if true, restart Windows once more after enabling
+#     AutoLogon. Requires win_query_user_ignore_error to be true.
+#     Default value is false.
 #
+- name: "Validate the requested Windows power state"
+  ansible.builtin.assert:
+    that:
+      - set_win_power_state is defined
+      - set_win_power_state in ['shutdown', 'restart']
+    fail_msg: >-
+      Invalid set_win_power_state '{{ set_win_power_state | default("undefined") }}'.
+      Supported values are 'shutdown' and 'restart'.
+
 - name: "Shut down Windows and verify the power state"
   when: set_win_power_state == "shutdown"
   block:
