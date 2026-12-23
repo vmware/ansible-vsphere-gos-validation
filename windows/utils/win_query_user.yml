@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 ---
 # Check for a console user and return the result in query_user_succeeded.
-- name: "Query user in guest OS after OS restart"
+- name: "Query user in guest OS"
   ansible.windows.win_shell: "query user console"
   register: query_user_result
   ignore_errors: true
@@ -11,11 +11,22 @@
   retries: "{{ ((win_query_user_timeout | default(300) | int) / 5) | int }}"
   delay: 5
   until:
+    - query_user_result is succeeded
+    - query_user_result is reachable
     - query_user_result.stdout_lines is defined
-    - query_user_result.stdout_lines | length != 0
+    - query_user_result.stdout_lines | default([]) | length > 0
 
 - name: "Record whether the console user query returned output"
   ansible.builtin.set_fact:
     query_user_succeeded: >-
-      {{ query_user_result.stdout_lines is defined
-         and query_user_result.stdout_lines | length != 0 }}
+      {{
+        query_user_result is succeeded
+        and query_user_result is reachable
+        and (query_user_result.stdout_lines | default([]) | length > 0)
+      }}
+
+- name: "Display the console user query return result"
+  ansible.builtin.debug: var=query_user_succeeded
+  when: enable_debug
+
+
