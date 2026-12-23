@@ -12,7 +12,7 @@
 - name: "Set fact of expected VMware Tools services"
   ansible.builtin.set_fact:
     win_tools_services: |-
-      {%- if vmtools_version is defined and vmtools_version is version('10.3.0', '>=') -%}
+      {%- if esxi_cpu_vendor != 'arm' and vmtools_version is defined and vmtools_version is version('10.3.0', '>=') -%}
       ['VGAuthService', 'VMTools', 'vmvss']
       {%- else -%}
       ['VMTools']
@@ -24,8 +24,8 @@
     apply:
       when: >
         (retry_time == 1) or
-        (vmtools_service_dict | default({}) | length < win_tools_services | length) or
-        (vmtools_service_dict.VGAuthService | default('Running') != "Running") or
+        (win_tools_services | difference((vmtools_service_dict | default({})).keys() | list) | length > 0) or
+        ('VGAuthService' in win_tools_services and vmtools_service_dict.VGAuthService | default('') != "Running") or
         (vmtools_service_dict.VMTools | default('') != "Running")
   loop: "{{ range(1, 7) }}"
   loop_control:
