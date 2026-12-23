@@ -11,8 +11,10 @@
     new_network_adapter_ip: ""
     primary_nic_known_issue: false
 
-# On SLES 15 ARM, E1000E and VMXNET3 can swap interface names.
-# Prepare DHCP on eth1 before adding VMXNET3, then confirm the primary NIC by MAC.
+# For SLES 15 on ESXi on ARM, if the primary network adapter type is e1000e, and the second one
+# is vmxnet3, their interface name will be swapped after power on. So here changes
+# the primary network adapter's name to "eth1". After cold adding a new vmxnet3 adapter and VM is
+# powered on, "eth1" as the primary network adapter can get DHCP IP address.
 - name: "Update facts of primary network adapter known issue and name on {{ vm_guest_os_distribution }}"
   ansible.builtin.set_fact:
     primary_nic_known_issue: true
@@ -85,13 +87,8 @@
           - new_network_adapter_dmesg | length > 0
         fail_msg: "There is no message about new {{ adapter_type }} network adapter in dmesg on VM {{ vm_name }}"
 
-- name: "Refresh the primary NIC name and configuration path on SLES 15"
-  include_tasks: ../utils/get_primary_network_adapter.yml
-  when: primary_nic_known_issue
-
 - name: "Get network adapters status after adding a new {{ adapter_type }} network adapter"
   include_tasks: ../utils/get_network_adapters_status.yml
-  when: not primary_nic_known_issue
 
 - name: "Set fact of network adapters' MAC addresses after adding a new {{ adapter_type }} network adapter"
   ansible.builtin.set_fact:
