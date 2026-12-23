@@ -11,20 +11,14 @@
   retries: "{{ ((win_query_user_timeout | default(300) | int) / 5) | int }}"
   delay: 5
   until:
-    - query_user_result is reachable
     - query_user_result.stdout_lines is defined
     - query_user_result.stdout_lines | default([]) | length > 0
 
 - name: "Record whether the console user query returned output"
   ansible.builtin.set_fact:
     query_user_succeeded: >-
-      {{ 
-        query_user_result is reachable
-        and (query_user_result.stdout_lines | default([]) | length > 0)
-      }}
+      {{ (query_user_result.stdout_lines | default([]) | length > 0) }}
 
 - name: "Display the console user query return result"
   ansible.builtin.debug: var=query_user_succeeded
   when: enable_debug
-
-

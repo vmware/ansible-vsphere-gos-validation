@@ -49,13 +49,17 @@
     - name: "Restart Windows"
       include_tasks: win_restart.yml
 
+    - name: "Save the first restart result before any AutoLogon retry"
+      ansible.builtin.set_fact:
+        first_restart_guest_os: "{{ restart_guest_os }}"
+
     - name: "Check for a console user after a successful restart"
       include_tasks: win_query_user.yml
-      when: not (restart_guest_os.failed | default(false))
+      when: not (first_restart_guest_os.failed | default(false))
 
     - name: "Require a console user unless the query failure is ignored"
       when:
-        - not (restart_guest_os.failed | default(false))
+        - not (first_restart_guest_os.failed | default(false))
         - not (win_query_user_ignore_error | default(false) | bool)
       block:
         - name: "Retry logon once if no console user was found"
@@ -71,6 +75,7 @@
 
             - name: "Check for a console user after the second restart"
               include_tasks: win_query_user.yml
+              when: not (restart_guest_os.failed | default(false))
 
         - name: "Verify that a console user is logged in"
           ansible.builtin.assert:
