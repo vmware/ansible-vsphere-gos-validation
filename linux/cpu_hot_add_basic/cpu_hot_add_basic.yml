@@ -28,6 +28,23 @@
             - vm_guest_id is defined
             - vm_guest_id is match('(fedora|freebsd).*')
 
+        # GOSV-7230: The SLES 15 SP7 ARM64 GA kernel does not enable
+        # CONFIG_ACPI_HOTPLUG_CPU and does not discover hot-added vCPUs.
+        # Limit this exclusion to the verified kernel, not maintenance kernels.
+        - name: "Skip CPU hot-add for the SLES 15 SP7 ARM64 GA kernel"
+          include_tasks: ../../common/skip_test_case.yml
+          vars:
+            skip_msg: >-
+              Skip test case '{{ ansible_play_name }}' because the SLES 15 SP7 ARM64
+              GA kernel {{ guest_os_ansible_kernel }} does not enable CONFIG_ACPI_HOTPLUG_CPU
+              and does not support ACPI CPU hot-add. Refer to GOSV-7230.
+            skip_reason: "Not Supported"
+          when:
+            - guest_os_ansible_distribution == 'SLES'
+            - guest_os_ansible_distribution_ver == '15.7'
+            - guest_os_ansible_architecture == 'aarch64'
+            - guest_os_ansible_kernel == '6.4.0-150700.51-default'
+
         - name: "Set facts of the initial VM vCPU and cores number"
           ansible.builtin.set_fact:
             initial_cpu_num: 2
