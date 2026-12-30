@@ -2,47 +2,41 @@
 # SPDX-License-Identifier: BSD-2-Clause
 ---
 # Parameters
-## num_cpus: expected number of cpus in guest
+## num_cpus: expected number of online CPUs in guest
 
-- name: "Wait for {{ num_cpus }} CPUs present under /sys/devices/system/cpu/"
-  ansible.builtin.shell: "ls -1 -d /sys/devices/system/cpu/cpu[0-9]*"
-  register: present_cpu_num
-  changed_when: false
-  until:
-    - present_cpu_num is defined
-    - present_cpu_num.stdout_lines is defined
-    - present_cpu_num.stdout_lines | length  == num_cpus | int
-  delay: 5
-  retries: 10
-  delegate_to: "{{ vm_guest_ip }}"
-  ignore_errors: true
-
-- name: "Check {{ num_cpus }} CPUs are present"
-  ansible.builtin.assert:
-    that:
-      - present_cpu_num is defined
-      - present_cpu_num.stdout_lines is defined
-      - present_cpu_num.stdout_lines | length  == num_cpus | int
-    fail_msg: >-
-      It's timed out to wait for {{ num_cpus }} CPUs being present in 50 seconds,
-      only '{{ present_cpu_num.stdout_lines | length | default("") }}'' CPUs are present.
-
+# Some guests expose offline CPU slots before hot-add. The total number of
+# cpuN directories therefore need not equal the configured vCPU count.
 # Cpu0 of some OS doesn't have online. So we only check the other CPUs.
 - name: "Wait for {{ num_cpus }} CPUs ready"
   ansible.builtin.wait_for:
     path: /sys/devices/system/cpu/cpu{{ cpu_index }}/online
     state: present
+    timeout: 50
   loop: "{{ range(1, num_cpus | int) | list }}"
   loop_control:
     loop_var: cpu_index
   when: num_cpus | int >= 2
   delegate_to: "{{ vm_guest_ip }}"
 
-# Rescan CPUs
-- name: "Rescan CPUs and online them"
+# Only online CPUs in the configured range, not every preallocated CPU slot.
+# If a hot-added CPU is unavailable, the write must fail rather than be ignored.
+- name: "Bring the configured CPUs online"
   ansible.builtin.shell: "echo '1' >/sys/devices/system/cpu/cpu{{ cpu_index }}/online"
+  register: online_cpu_result
+  until: online_cpu_result.rc == 0
+  delay: 5
+  retries: 10
   loop: "{{ range(1, num_cpus | int) | list }}"
   loop_control:
     loop_var: cpu_index
   when: num_cpus | int >= 2
+  delegate_to: "{{ vm_guest_ip }}"
+
+- name: "Wait for {{ num_cpus }} CPUs to be online"
+  ansible.builtin.command: getconf _NPROCESSORS_ONLN
+  register: online_cpu_count
+  changed_when: false
+  until: online_cpu_count.stdout | int == num_cpus | int
+  delay: 5
+  retries: 10
   delegate_to: "{{ vm_guest_ip }}"

@@ -10,13 +10,21 @@
   when: guest_os_ansible_system == "linux"
   block:
     - name: "Get CPU number and cores per socket in guest OS"
-      ansible.builtin.shell: "lscpu | grep -e '^CPU(s)' -e '^Core(s) per socket'"
+      ansible.builtin.shell: "LC_ALL=C lscpu | grep -e '^CPU(s)' -e '^Core(s) per socket'"
       delegate_to: "{{ vm_guest_ip }}"
       register: lscpu_result
+      changed_when: false
+
+    # The lscpu CPU(s) field can include offline CPU slots reserved for hot-add.
+    - name: "Get number of online CPUs in guest OS"
+      ansible.builtin.command: getconf _NPROCESSORS_ONLN
+      delegate_to: "{{ vm_guest_ip }}"
+      register: online_cpu_count
+      changed_when: false
 
     - name: "Set fact of CPU number and cores per socket in guest OS"
       ansible.builtin.set_fact:
-        guest_cpu_num: "{{ guest_cpu_details['CPU(s)'] | default('') }}"
+        guest_cpu_num: "{{ online_cpu_count.stdout | trim }}"
         guest_cpu_cores: "{{ guest_cpu_details['Core(s) per socket'] | default('') }}"
       vars:
         guest_cpu_details: "{{ lscpu_result.stdout | from_yaml }}"
