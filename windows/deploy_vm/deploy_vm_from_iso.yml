@@ -153,5 +153,22 @@
           - "'2' in win_vbs_running_service"
         fail_msg: "VBS is not running '{{ win_vbs_status_guest }}', or HVCI is not running '{{ win_vbs_running_service }}'."
 
+# Known issue: BitLocker encryption on an SEsparse snapshot can delay disk I/O
+# and trigger DRIVER_POWER_STATE_FAILURE (0x9F) during guest OS shutdown or restart.
+# So here add waiting for encryption to finish before taking the base snapshot.
+- name: "Wait for BitLocker to fully encrypt the OS volume"
+  include_tasks: ../utils/win_wait_bitlocker_encrypt.yml
+  vars:
+    win_bde_volume: '$env:SystemDrive'
+    win_bde_percent: 100
+    win_wait_bde_timeout: 900
+    win_bde_poll_interval: 30
+  when:
+    - guest_os_product_type == 'client'
+    - guest_os_build_num | int >= 26100
+    - vm_secureboot_enabled | bool
+    - virtual_tpm | default(false) | bool
+    - boot_disk_controller in ['lsilogicsas', 'paravirtual']
+
 - name: "Detach ISO image from VM CDROMs"
   include_tasks: detach_cdrom_iso.yml
