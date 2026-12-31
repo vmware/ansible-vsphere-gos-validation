@@ -40,6 +40,23 @@
 - name: "Get Device Guard available security properties in guest OS"
   include_tasks: ../utils/win_get_dg_security_properties.yml
 
+# Known issue: enabling VBS on the VM also enables secure boot, which can trigger BitLocker
+# encryption. Restarting during encryption on an SEsparse snapshot can cause
+# DRIVER_POWER_STATE_FAILURE (0x9F).
+- name: "Wait for BitLocker conversion to finish before the guest VBS restart"
+  include_tasks: ../utils/win_wait_bitlocker_encrypt.yml
+  vars:
+    win_bde_volume: '$env:SystemDrive'
+    win_bde_percent: 100
+    win_wait_bde_timeout: 900
+    win_bde_poll_interval: 30
+    win_bde_allow_decrypted: true
+  when:
+    - guest_os_product_type == 'client'
+    - guest_os_build_num | int >= 26100
+    - boot_disk_controller in ['lsilogicsas', 'paravirtual']
+    - vm_with_vtpm
+
 - name: "Enable VBS and security services in guest OS"
   include_tasks: ../utils/win_enable_vbs_guest.yml
 

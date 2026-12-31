@@ -37,6 +37,24 @@
     msg: "Secure boot enabled status in guest OS: {{ win_powershell_cmd_output.stdout_lines[0] }}"
   when: change_secureboot == 'enable'
 
+# Known issue: enabling secure boot can trigger automatic BitLocker encryption.
+# If encryption starts, wait for it to finish before shutting down to avoid
+# DRIVER_POWER_STATE_FAILURE (0x9F) on SEsparse snapshots.
+- name: "Wait for BitLocker conversion to finish before disabling Secure Boot"
+  include_tasks: ../utils/win_wait_bitlocker_encrypt.yml
+  vars:
+    win_bde_volume: '$env:SystemDrive'
+    win_bde_percent: 100
+    win_wait_bde_timeout: 900
+    win_bde_poll_interval: 30
+    win_bde_allow_decrypted: true
+  when:
+    - change_secureboot == 'enable'
+    - guest_os_product_type == 'client'
+    - guest_os_build_num | int >= 26100
+    - boot_disk_controller in ['lsilogicsas', 'paravirtual']
+    - vm_with_vtpm
+
 - name: Check secure boot is not enabled in guest OS
   ansible.builtin.assert:
     that:
