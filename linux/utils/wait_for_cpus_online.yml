@@ -1,12 +1,15 @@
 # Copyright 2021-2026 VMware, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 ---
-# Parameters
-## num_cpus: expected number of online CPUs in guest
-
-# Some guests expose offline CPU slots before hot-add. The total number of
-# cpuN directories therefore need not equal the configured vCPU count.
-# Cpu0 of some OS doesn't have online. So we only check the other CPUs.
+# Parameters:
+#   num_cpus: expected number of online CPUs in guest OS.
+# Wait for the online control files for CPU IDs 1 through num_cpus - 1,
+# bring those CPUs online, and verify the total number of online CPUs.
+# Some guests expose offline CPU slots before hot-add, so the number of
+# cpuN directories may exceed the configured vCPU count.
+# CPU0 is excluded from the online operations because some guests do not
+# expose its online control file. It is included in the final CPU count.
+#
 - name: "Wait for {{ num_cpus }} CPUs ready"
   ansible.builtin.wait_for:
     path: /sys/devices/system/cpu/cpu{{ cpu_index }}/online
