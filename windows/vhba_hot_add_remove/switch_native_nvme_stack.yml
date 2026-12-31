@@ -1,0 +1,41 @@
+# Copyright 2026 VMware, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+---
+- name: "Resolve the current disk number before the stack change"
+  include_tasks: get_native_nvme_test_disk.yml
+
+- name: "{{ native_nvme_operation | capitalize }} Native NVMe on the hot-added disk"
+  include_tasks: ../utils/win_run_nvmeutil.yml
+  vars:
+    nvmeutil_args:
+      - "-native"
+      - "{{ native_nvme_test_disk_number | string }}"
+      - "{{ native_nvme_operation }}"
+
+- name: "Resolve the test disk number after the stack change"
+  include_tasks: get_native_nvme_test_disk.yml
+
+- name: "List NVMe disks after the stack change"
+  include_tasks: ../utils/win_run_nvmeutil.yml
+  vars:
+    nvmeutil_args: []
+
+- name: "Verify the hot-added disk uses the expected NVMe stack"
+  ansible.builtin.assert:
+    that:
+      - nvmeutil_result.stdout is search(native_nvme_stack_pattern)
+    fail_msg: >-
+      Expected {{ native_nvme_stack }} stack directly below \\.\PhysicalDrive{{ native_nvme_test_disk_number }}
+      in the nvmeutil.exe output.
+  vars:
+    native_nvme_stack: "{{ 'Default' if native_nvme_operation == 'disable' else 'New' }}"
+    native_nvme_stack_pattern: >-
+      (?mx) ^[ \t]* \\\\ \. \\ PhysicalDrive{{ native_nvme_test_disk_number }} [ \t]* \r?\n
+      [ \t]* {{ native_nvme_stack }}[ ]stack [ \t]* \r?$
+
+- name: "Test file read and write after the stack change"
+  include_tasks: create_new_file_read_write.yml
+  vars:
+    disk_write_test_file_name: >-
+      {{ 'test_disk_write_legacy_nvme.txt' if native_nvme_operation == 'disable'
+         else 'test_disk_write_restored_native.txt' }}
