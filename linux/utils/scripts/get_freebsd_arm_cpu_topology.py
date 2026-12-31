@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # Copyright 2026 VMware, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
-"""Parse FreeBSD boot-log CPU affinity for the verified ESXi ARM HWv23 layout."""
+"""Parse FreeBSD boot-log CPU affinity using the legacy ESXi ARM layout.
+
+Invalid or incomplete affinity data is reported on stderr with exit status 1.
+"""
 
 import json
 import re
@@ -24,9 +27,9 @@ def parse_topology(boot_log, cpu_count):
         # FreeBSD prints decimal fields and omits unused leading affinity levels.
         aff3, aff2, aff1, aff0 = [0] * (4 - len(affinity)) + affinity
         # Legacy ESXi layout: Aff2 = socket, Aff1 = 16-core group, Aff0 = core.
-        # Do not apply this to the different vSMT layout used by future hardware.
+        # Reject records that do not match this affinity layout.
         if aff3 != 0 or aff0 >= 16:
-            raise ValueError("CPU affinity does not match the HWv23 legacy layout")
+            raise ValueError("CPU affinity does not match the legacy ESXi ARM layout")
         core = aff1 * 16 + aff0
         cores = sockets.setdefault(aff2, set())
         if cpu in cpus or core in cores:
@@ -50,5 +53,5 @@ if __name__ == "__main__":
         topology = parse_topology(sys.stdin.read(), int(sys.argv[1]))
     except ValueError as error:
         print(error, file=sys.stderr)
-        sys.exit(2)
+        sys.exit(1)
     print(json.dumps(topology))

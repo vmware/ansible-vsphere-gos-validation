@@ -54,13 +54,6 @@
     - name: "Get socket(s) and core(s) info on FreeBSD ARM64"
       when: guest_os_ansible_architecture in ['arm64', 'aarch64']
       block:
-        - name: "Block CPU topology validation outside the verified HWv23 layout"
-          include_tasks: ../../common/skip_test_case.yml
-          vars:
-            skip_msg: "FreeBSD ARM64 CPU affinity parsing is currently verified only for HWv23."
-            skip_reason: "Blocked"
-          when: vm_hardware_version_num | default(0) | int != 23
-
         - name: "Read FreeBSD ARM64 CPU affinity from the boot log"
           ansible.builtin.command: cat /var/run/dmesg.boot
           delegate_to: "{{ vm_guest_ip }}"
@@ -78,14 +71,6 @@
           delegate_to: localhost
           register: freebsd_cpu_topology
           changed_when: false
-          failed_when: freebsd_cpu_topology.rc not in [0, 2]
-
-        - name: "Block CPU topology validation when affinity cannot be parsed reliably"
-          include_tasks: ../../common/skip_test_case.yml
-          vars:
-            skip_msg: "Cannot validate FreeBSD ARM64 CPU topology: {{ freebsd_cpu_topology.stderr | trim }}"
-            skip_reason: "Blocked"
-          when: freebsd_cpu_topology.rc == 2
 
         - name: "Check FreeBSD ARM64 sockets have the same number of cores"
           ansible.builtin.assert:
